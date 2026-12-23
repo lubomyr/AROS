@@ -125,7 +125,10 @@ keyboard covers the button, close it with the 'Back' gesture or button.
 fingers are down, and the pointer follows the first finger. So, in order to select a menu item, touch the screen with
 two fingers, slide to the item and lift them. With 'Sticky menus' turned on in IControl preferences the menu stays
 open after a short two-finger tap, and the item can be selected by a normal tap.
- A real mouse is supported with three buttons and a wheel.
+ The button next to the keyboard one switches to relative mode and back. In this mode the screen works like a touchpad:
+slide a finger to move the pointer, tap to click where the pointer is, tap and then touch again and slide to drag. Two
+fingers are the right button here too. The choice is remembered.
+ A real mouse is supported with three buttons and a wheel, and doesn't depend on this mode.
 
  3. INSTALLING.
 

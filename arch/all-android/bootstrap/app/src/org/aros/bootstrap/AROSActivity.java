@@ -5,9 +5,11 @@ import android.app.AlertDialog;
 import android.app.Dialog;
 import android.content.Context;
 import android.content.DialogInterface;
+import android.content.SharedPreferences;
 import android.graphics.Bitmap;
 import android.graphics.Canvas;
 import android.graphics.Paint;
+import android.graphics.Path;
 import android.graphics.Point;
 import android.os.Bundle;
 import android.text.InputType;
@@ -25,6 +27,7 @@ import android.view.inputmethod.EditorInfo;
 import android.view.inputmethod.InputConnection;
 import android.view.inputmethod.InputMethodManager;
 import android.widget.RelativeLayout;
+import android.widget.Toast;
 
 import java.lang.String;
 
@@ -194,6 +197,8 @@ class DisplayView extends RelativeLayout
 	private AROSBootstrap main;
 	private BitmapView bitmap;
 	private KeyboardButton keyboard;
+	private PointerModeButton pointerMode;
+	private boolean relative;
 	int LastKey			  = -1;
 	private PointerInput pointer;
 	private int mouseX, mouseY;
@@ -201,6 +206,7 @@ class DisplayView extends RelativeLayout
 	private int mouseKeys    = 0;
 
 	static final int IECODE_UP_PREFIX = 0x80;
+	static final String RELATIVE_POINTER = "RelativePointer";
 
 	public DisplayView(Context context, AROSBootstrap app)
 	{
@@ -221,11 +227,20 @@ class DisplayView extends RelativeLayout
 				ToggleKeyboard();
 			}
 		});
-		int size = keyboard.GetSize();
-		RelativeLayout.LayoutParams lp = new RelativeLayout.LayoutParams(size, size);
-		lp.addRule(RelativeLayout.ALIGN_PARENT_BOTTOM);
-		lp.addRule(RelativeLayout.ALIGN_PARENT_LEFT);
-		addView(keyboard, lp);
+		AddButton(keyboard, 0);
+
+		pointerMode = new PointerModeButton(context);
+		pointerMode.setOnClickListener(new View.OnClickListener()
+		{
+			public void onClick(View v)
+			{
+				SetRelative(!relative);
+				GetSettings().edit().putBoolean(RELATIVE_POINTER, relative).apply();
+				Toast.makeText(getContext(), relative ? R.string.pointer_relative : R.string.pointer_absolute,
+							   Toast.LENGTH_SHORT).show();
+			}
+		});
+		AddButton(pointerMode, 1);
 
 		// The second finger belongs to the gesture even if it lands on the button
 		setMotionEventSplittingEnabled(false);
@@ -257,6 +272,8 @@ class DisplayView extends RelativeLayout
 			}
 		});
 
+		SetRelative(GetSettings().getBoolean(RELATIVE_POINTER, false));
+
 		// AROS draws its own mouse pointer
 		PointerIcon none = PointerIcon.getSystemIcon(context, PointerIcon.TYPE_NULL);
 		setPointerIcon(none);
@@ -266,6 +283,30 @@ class DisplayView extends RelativeLayout
 		setFocusable(true);
 		setFocusableInTouchMode(true);
 		requestFocus();
+	}
+
+	// Buttons are placed in a row, starting from the bottom left corner
+	private void AddButton(ScreenButton b, int position)
+	{
+		int size = (int)(ScreenButton.SIZE * getResources().getDisplayMetrics().density);
+		RelativeLayout.LayoutParams lp = new RelativeLayout.LayoutParams(size, size);
+
+		lp.addRule(RelativeLayout.ALIGN_PARENT_BOTTOM);
+		lp.addRule(RelativeLayout.ALIGN_PARENT_LEFT);
+		lp.leftMargin = size * position;
+		addView(b, lp);
+	}
+
+	private SharedPreferences GetSettings()
+	{
+		return getContext().getSharedPreferences("AROS", Context.MODE_PRIVATE);
+	}
+
+	private void SetRelative(boolean on)
+	{
+		relative = on;
+		pointer.SetRelative(on);
+		pointerMode.SetRelative(on);
 	}
 
 	public void Show(BitmapData data)
@@ -369,13 +410,15 @@ class DisplayView extends RelativeLayout
 			return true;
 		}
 
-		int x = (int)e.getX() / main.Scale;
-		int y = (int)e.getY() / main.Scale;
+		float x = e.getX() / main.Scale;
+		float y = e.getY() / main.Scale;
 
 		switch (e.getActionMasked())
 		{
 		case MotionEvent.ACTION_DOWN:
 			pointer.Slop = ViewConfiguration.get(getContext()).getScaledTouchSlop() / main.Scale;
+			pointer.Width  = main.DisplayWidth;
+			pointer.Height = main.DisplayHeight;
 			pointer.FirstFinger(x, y);
 			break;
 
@@ -413,8 +456,8 @@ class DisplayView extends RelativeLayout
 		if (e.getActionMasked() == MotionEvent.ACTION_SCROLL)
 			pointer.Wheel(e.getAxisValue(MotionEvent.AXIS_HSCROLL), -e.getAxisValue(MotionEvent.AXIS_VSCROLL));
 		else if ((e.getActionMasked() == MotionEvent.ACTION_BUTTON_PRESS) && (mouseButtons == 0) &&
-				 keyboard.Contains(e.getX(), e.getY()))
-			// The button has been clicked, AROS must not see this
+				 (keyboard.Contains(e.getX(), e.getY()) || pointerMode.Contains(e.getX(), e.getY())))
+			// Our button has been clicked, AROS must not see this
 			return true;
 		else
 			HandleMouse(e);
@@ -507,25 +550,22 @@ class DisplayView extends RelativeLayout
 	}
 }
 
-// Semi-transparent button which shows and hides Android's on-screen keyboard
-class KeyboardButton extends View
+// Semi-transparent button over AROS screen
+abstract class ScreenButton extends View
 {
+	// The recommended minimum for touch targets, in dp
+	static final int SIZE = 48;
+
 	private Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
 	private float dp;
 
-	public KeyboardButton(Context context)
+	public ScreenButton(Context context, int description)
 	{
 		super(context);
 		dp = getResources().getDisplayMetrics().density;
-		setContentDescription(context.getString(R.string.keyboard));
+		setContentDescription(context.getString(description));
 		// Key events must always go to DisplayView
 		setFocusable(false);
-	}
-
-	// The recommended minimum for touch targets
-	public int GetSize()
-	{
-		return (int)(48 * dp);
 	}
 
 	public boolean Contains(float x, float y)
@@ -545,19 +585,79 @@ class KeyboardButton extends View
 	{
 		int alpha = isPressed() ? 0xE0 : 0x80;
 
-		// All sizes below are in dp
+		// All sizes are in dp
 		c.scale(dp, dp);
 
 		paint.setColor(0x202020 | (alpha << 24));
 		c.drawRoundRect(6, 10, 42, 38, 5, 5, paint);
 
 		paint.setColor(0xFFFFFF | (alpha << 24));
+		DrawIcon(c, paint);
+	}
+
+	protected abstract void DrawIcon(Canvas c, Paint paint);
+}
+
+// Shows and hides Android's on-screen keyboard
+class KeyboardButton extends ScreenButton
+{
+	public KeyboardButton(Context context)
+	{
+		super(context, R.string.keyboard);
+	}
+
+	@Override
+	protected void DrawIcon(Canvas c, Paint paint)
+	{
 		for (int row = 0; row < 2; row++)
 		{
 			for (int i = 0; i < 5; i++)
 				c.drawRect(11 + i * 5.5f, 15 + row * 6, 15 + i * 5.5f, 19 + row * 6, paint);
 		}
 		c.drawRect(16.5f, 28, 31.5f, 32, paint);
+	}
+}
+
+// Switches between absolute and relative pointer modes, shows the current one
+class PointerModeButton extends ScreenButton
+{
+	private boolean relative;
+	private Path arrow = new Path();
+
+	public PointerModeButton(Context context)
+	{
+		super(context, R.string.pointer_mode);
+
+		arrow.moveTo(19, 14);
+		arrow.lineTo(19, 31);
+		arrow.lineTo(23, 27);
+		arrow.lineTo(26, 34);
+		arrow.lineTo(29, 33);
+		arrow.lineTo(26, 26);
+		arrow.lineTo(31, 26);
+		arrow.close();
+	}
+
+	public void SetRelative(boolean on)
+	{
+		relative = on;
+		invalidate();
+	}
+
+	@Override
+	protected void DrawIcon(Canvas c, Paint paint)
+	{
+		if (relative)
+			c.drawPath(arrow, paint);
+		else
+		{
+			// A touched point
+			c.drawCircle(24, 24, 4, paint);
+			paint.setStyle(Paint.Style.STROKE);
+			paint.setStrokeWidth(2);
+			c.drawCircle(24, 24, 9, paint);
+			paint.setStyle(Paint.Style.FILL);
+		}
 	}
 }
 
