@@ -138,6 +138,10 @@ all files. This is asked once, before the first start, and can be changed later 
 writes a mount entry for every volume (DEVS:DOSDrivers/AND0, AND1, ...) before AROS starts, so AROS has to be rebooted
 in order to see a newly connected medium. Android kills AROS if it has an open file on a medium being removed.
 
+ System-friendly m68k programs run via m68kemu.library, just start them as any others. They, and also Amiga fonts, need
+memory below 2 GB. The bootstrap looks for it, and AROS log tells the address: "RAM memory block allocated". If there's
+no free space large enough, AROS still works, but without these.
+
  3. INSTALLING.
 
  In order to install AROS on your Android device, you need:

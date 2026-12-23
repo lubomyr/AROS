@@ -12,6 +12,20 @@
 
 #ifndef MAP_32BIT
 #define MAP_32BIT 0
+/* Only x86-64 has this flag. On other 64-bit CPUs we have to look for low memory ourselves. */
+#if defined(__linux__) && (__WORDSIZE == 64)
+#define FIND_LOW_MEMORY
+#endif
+#endif
+
+#ifdef FIND_LOW_MEMORY
+#ifndef MAP_FIXED_NOREPLACE
+#define MAP_FIXED_NOREPLACE 0x100000
+#endif
+
+#define LOWMEM_START 0x10000000UL
+#define LOWMEM_END   0x80000000UL
+#define LOWMEM_STEP  0x00200000UL
 #endif
 
 static void *data = NULL;
@@ -108,8 +122,43 @@ void *AllocateRW(size_t len)
  * Well, iOS will be a little bit special story in InternalLoadSeg()...
  */
 
+#ifdef FIND_LOW_MEMORY
+/*
+ * Allocate memory below 2GB. AROS can work without it, but it's the only place
+ * for things which need MEMF_31BIT, like m68k programs.
+ */
+static void *AllocateLow(size_t len)
+{
+    unsigned long addr;
+
+    if (len > LOWMEM_END - LOWMEM_START)
+        return NULL;
+
+    for (addr = (LOWMEM_END - len) & ~(LOWMEM_STEP - 1); addr >= LOWMEM_START; addr -= LOWMEM_STEP)
+    {
+        void *ret = mmap((void *)addr, len, AROS_RAM_PROT, MAP_ANON|AROS_RAM_MAPSHARING|MAP_FIXED_NOREPLACE, -1, 0);
+
+        if (ret == (void *)addr)
+            return ret;
+        /* Linux older than 4.17 doesn't know the flag and may choose another address */
+        if (ret != MAP_FAILED)
+            munmap(ret, len);
+    }
+
+    return NULL;
+}
+#endif
+
 void *AllocateRAM32(size_t len)
 {
+#ifdef FIND_LOW_MEMORY
+    RAM32 = AllocateLow(len);
+    if (RAM32)
+    {
+        RAM32_len = len;
+        return RAM32;
+    }
+#endif
     return doMMap(&RAM32, &RAM32_len, len, AROS_RAM_PROT, MAP_ANON|AROS_RAM_MAPSHARING|AROS_MAP_32BIT);
 }
 
