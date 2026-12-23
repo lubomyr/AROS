@@ -11,4 +11,8 @@
     <string name="pointer_mode">Switch pointer mode</string>
     <string name="pointer_absolute">Direct touch</string>
     <string name="pointer_relative">Touchpad</string>
+    <string name="storage_title">Access to files</string>
+    <string name="storage_text">AROS can show internal storage of this device, memory cards and USB drives as its disks. This needs access to all files.\n\nWithout it AROS will have only its own system disk. You can change this later in Android settings.</string>
+    <string name="storage_allow">Allow</string>
+    <string name="storage_deny">Not now</string>
 </resources>

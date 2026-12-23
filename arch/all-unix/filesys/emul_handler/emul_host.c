@@ -442,6 +442,26 @@ static inline int nocase_utime(struct emulbase *emulbase, char *path, const stru
 
 /*-------------------------------------------------------------------------------------------*/
 
+#ifdef HOST_OS_android
+
+/*
+ * Android kills processes which have something open on a removed medium, even if it's only a directory.
+ * AROS keeps locks for a long time (at least there's always one for the volume itself), so here directories
+ * are open only while they are being read. ReadDir() opens them again when needed.
+ */
+static void ReleaseDir(struct emulbase *emulbase, struct filehandle *fh)
+{
+    if (fh->fd)
+    {
+        emulbase->pdata.SysIFace->closedir(fh->fd);
+        AROS_HOST_BARRIER
+        fh->fd = NULL;
+    }
+    fh->ph.dirpos = 0;
+}
+
+#endif
+
 LONG DoOpen(struct emulbase *emulbase, struct filehandle *fh, LONG access, LONG mode, LONG protect, BOOL AllowDir)
 {
     struct stat st;
@@ -513,6 +533,9 @@ LONG DoOpen(struct emulbase *emulbase, struct filehandle *fh, LONG access, LONG 
 
         if (fh->fd)
         {
+#ifdef HOST_OS_android
+            ReleaseDir(emulbase, fh);
+#endif
             fh->type = FHD_DIRECTORY;
             ret = 0;
         }
@@ -542,8 +565,12 @@ void DoClose(struct emulbase *emulbase, struct filehandle *current)
         break;
 
     case FHD_DIRECTORY:
+#ifdef HOST_OS_android
+        ReleaseDir(emulbase, current);
+#else
         emulbase->pdata.SysIFace->closedir(current->fd);
         AROS_HOST_BARRIER
+#endif
         break;
     }
 
@@ -742,6 +769,10 @@ LONG DoMkDir(struct emulbase *emulbase, struct filehandle *fh, ULONG protect)
 
     if ((ret == -1) || (fh->fd == NULL))
         ret = err_u2a(emulbase);
+#ifdef HOST_OS_android
+    else
+        ReleaseDir(emulbase, fh);
+#endif
 
     HostLib_Unlock();
 
@@ -987,8 +1018,12 @@ LONG DoRewindDir(struct emulbase *emulbase, struct filehandle *fh)
 {
     HostLib_Lock();
 
+#ifdef HOST_OS_android
+    ReleaseDir(emulbase, fh);
+#else
     emulbase->pdata.SysIFace->rewinddir(fh->fd);
     AROS_HOST_BARRIER
+#endif
 
     HostLib_Unlock();
 

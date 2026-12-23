@@ -60,6 +60,50 @@ public class AROSActivity extends Activity
 
     	// Notify application object about our creation
     	app.ui = this;
+
+    	// The previous activity has gone together with the question
+    	if (app.AccessState == AROSBootstrap.ACCESS_ASKING)
+    		AskStorageAccess();
+    }
+
+    @Override
+    public void onResume()
+    {
+    	super.onResume();
+
+    	// The user is back from Android settings
+    	if (((AROSBootstrap)getApplication()).AccessState == AROSBootstrap.ACCESS_SETTINGS)
+    		StorageAccessDecided();
+    }
+
+    private void StorageAccessDecided()
+    {
+    	// The device could be rotated while the user was away
+    	rootView.MeasureScreen();
+    	((AROSBootstrap)getApplication()).AccessDecided();
+    }
+
+    public void AskStorageAccess()
+    {
+    	final AROSBootstrap app = (AROSBootstrap)getApplication();
+
+    	new AlertDialog.Builder(this).setTitle(R.string.storage_title).setMessage(R.string.storage_text).setCancelable(false)
+    		.setPositiveButton(R.string.storage_allow, new DialogInterface.OnClickListener()
+    		{
+    			public void onClick(DialogInterface dialog, int which)
+    			{
+    				app.AccessState = AROSBootstrap.ACCESS_SETTINGS;
+    				if (!Storage.RequestAccess(AROSActivity.this))
+    					StorageAccessDecided();
+    			}
+    		})
+    		.setNegativeButton(R.string.storage_deny, new DialogInterface.OnClickListener()
+    		{
+    			public void onClick(DialogInterface dialog, int which)
+    			{
+    				StorageAccessDecided();
+    			}
+    		}).show();
     }
 
     // AROS owns the whole screen. The bars temporarily appear after a swipe from the edge.
@@ -329,40 +373,44 @@ class DisplayView extends RelativeLayout
 	
 		if (!main.started)
 		{
-			// We get here only once, before AROS is booted up.
-			// Here we need to detect three constants:
-			// - Total screen width
-			// - Total screen height
-			// - Size of screen titlebar (Android's one, do not confuse with AROS one)
-			// These three constants allow AROS to determine screen size in both portrait
-			// and landscape variants. This allows us to represent two orientations as two different
-			// screenmodes
-			WindowManager wm = (WindowManager)getContext().getSystemService(Context.WINDOW_SERVICE);
-			Display d = wm.getDefaultDisplay(); 
-			Point size = new Point();
-
-			d.getRealSize(size);
-
-			// AROS has no notion of high density displays, so enlarge its pixels.
-			// Its interface needs approximately 500 pixels in the smaller direction.
-			main.Scale = Math.max(1, Math.min(size.x, size.y) / 500);
-
-			int displayWidth  = size.x / main.Scale;
-			int displayHeight = size.y / main.Scale;
-			int o = getResources().getConfiguration().orientation;
-
-			// System bars are hidden
-			main.TitlebarSize  = 0;
-			main.DisplayWidth  = displayWidth;
-			main.DisplayHeight = displayHeight;
-			main.Orientation   = o;
-
-			Log.d("AROS.Boot", "Screen size: " + displayWidth + "x" + displayHeight +
-				  ", Titlebar size: "+ main.TitlebarSize + ", Orientation: " + o);
-
+			MeasureScreen();
 			// Start up AROS
-			main.ColdBoot();
+			main.Boot();
 		}
+	}
+
+	public void MeasureScreen()
+	{
+		// We get here only once, before AROS is booted up.
+		// Here we need to detect three constants:
+		// - Total screen width
+		// - Total screen height
+		// - Size of screen titlebar (Android's one, do not confuse with AROS one)
+		// These three constants allow AROS to determine screen size in both portrait
+		// and landscape variants. This allows us to represent two orientations as two different
+		// screenmodes
+		WindowManager wm = (WindowManager)getContext().getSystemService(Context.WINDOW_SERVICE);
+		Display d = wm.getDefaultDisplay(); 
+		Point size = new Point();
+
+		d.getRealSize(size);
+
+		// AROS has no notion of high density displays, so enlarge its pixels.
+		// Its interface needs approximately 500 pixels in the smaller direction.
+		main.Scale = Math.max(1, Math.min(size.x, size.y) / 500);
+
+		int displayWidth  = size.x / main.Scale;
+		int displayHeight = size.y / main.Scale;
+		int o = getResources().getConfiguration().orientation;
+
+		// System bars are hidden
+		main.TitlebarSize  = 0;
+		main.DisplayWidth  = displayWidth;
+		main.DisplayHeight = displayHeight;
+		main.Orientation   = o;
+
+		Log.d("AROS.Boot", "Screen size: " + displayWidth + "x" + displayHeight +
+			  ", Titlebar size: "+ main.TitlebarSize + ", Orientation: " + o);
 	}
 
 	@Override

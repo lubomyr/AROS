@@ -44,6 +44,12 @@ public class AROSBootstrap extends Application
 	public AROSActivity ui;
 	private DisplayServer Server;
 	public Boolean started = false;
+	// Access to shared storage is requested once, before the first start
+	static final int ACCESS_NONE     = 0;
+	static final int ACCESS_ASKING   = 1;	// Our question is on the screen
+	static final int ACCESS_SETTINGS = 2;	// The user is in Android settings
+	public int AccessState = ACCESS_NONE;
+	private static final String STORAGE_ASKED = "StorageAsked";
 	public Boolean NativeGraphics;
 	private Handler handler;
 
@@ -148,11 +154,43 @@ public class AROSBootstrap extends Application
 			ui.Show(0, null);
 	}
 
+	// The first start, called when screen size is known
+	public void Boot()
+	{
+		if (AccessState != ACCESS_NONE)
+			return;
+
+		if (Storage.HasAccess(this) || getSharedPreferences("AROS", MODE_PRIVATE).getBoolean(STORAGE_ASKED, false))
+			ColdBoot();
+		else
+		{
+			AccessState = ACCESS_ASKING;
+			ui.AskStorageAccess();
+		}
+	}
+
+	// The user has made a decision. AROS starts in any case.
+	public void AccessDecided()
+	{
+		if (AccessState == ACCESS_NONE)
+			return;
+
+		AccessState = ACCESS_NONE;
+		getSharedPreferences("AROS", MODE_PRIVATE).edit().putBoolean(STORAGE_ASKED, true).apply();
+		if (!started)
+			ColdBoot();
+	}
+
+	// Applications can't use the root of shared storage any more, and AROS needs
+	// a normal filesystem anyway. So use our private directory.
+	private File GetRoot()
+	{
+		return new File(getFilesDir(), "AROS");
+	}
+
 	public void ColdBoot()
 	{
-		// Applications can't use the root of shared storage any more, and AROS needs
-		// a normal filesystem anyway. So use our private directory.
-		final File root    = new File(getFilesDir(), "AROS");
+		final File root    = GetRoot();
 		final File stamp   = new File(getFilesDir(), "AROS.version");
 
 		// Prevents second start while we are unpacking
@@ -216,6 +254,8 @@ public class AROSBootstrap extends Application
 	    FileDescriptor readfd  = new FileDescriptor();
 	    FileDescriptor writefd = new FileDescriptor();
 	    FileDescriptor audiofd = new FileDescriptor();
+
+	    Storage.Update(this, GetRoot());
 
 	    Log.d("AROS", "Starting AROS...");
 

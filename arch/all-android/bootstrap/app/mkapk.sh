@@ -16,6 +16,11 @@ rm -f "$apk" "$work/assets/AROS.zip" "$work/res.zip"
 echo "Packing AROS files..."
 # Development files take a lot of space and aren't needed for running AROS
 (cd "$AROSDIR" && "$ZIP_TOOL" -q -r -1 "$work/assets/AROS.zip" . -x 'Developer/*' '*.apk' '*/libAROSBootstrap.so')
+# Wanderer shows all files on disks which have no icon. System disk looks better without this.
+if test ! -f "$AROSDIR/Disk.info"; then
+    cp "$AROSDIR/Prefs/Env-Archive/SYS/def_Harddisk.info" "$work/Disk.info"
+    (cd "$work" && "$ZIP_TOOL" -q "$work/assets/AROS.zip" Disk.info)
+fi
 
 echo "Compiling Java sources..."
 "$BUILD_TOOLS/aapt2" compile --dir "$APPDIR/res" -o "$work/res.zip"

@@ -24,6 +24,15 @@ struct dirent *ReadDir(struct emulbase *emulbase, struct filehandle *fh, IPTR *d
 {
     struct dirent *dir;
 
+    /* Directories are closed when they aren't being read, see ReleaseDir() in emul_host.c */
+    if (!fh->fd)
+    {
+        fh->fd = emulbase->pdata.SysIFace->opendir(fh->hostname);
+        fh->ph.dirpos = 0;
+        if (!fh->fd)
+            return NULL;
+    }
+
     D(bug("[emul] Current dirpos %lu, requested %lu\n", fh->ph.dirpos, *dirpos));
     if (fh->ph.dirpos > *dirpos)
     {
@@ -40,7 +49,17 @@ struct dirent *ReadDir(struct emulbase *emulbase, struct filehandle *fh, IPTR *d
         {
             dir = emulbase->pdata.SysIFace->readdir(fh->fd);
             if (!dir)
+            {
+                /* The caller checks this in order to distinguish between an error and the end */
+                int err = *emulbase->pdata.errnoPtr;
+
+                emulbase->pdata.SysIFace->closedir(fh->fd);
+                fh->fd = NULL;
+                fh->ph.dirpos = 0;
+                *emulbase->pdata.errnoPtr = err;
+
                 return NULL;
+            }
 
             fh->ph.dirpos++;
             D(bug("[emul] Found %s, position %lu\n", dir->d_name, fh->ph.dirpos));
