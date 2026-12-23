@@ -193,6 +193,7 @@ class DisplayView extends RelativeLayout
 {
 	private AROSBootstrap main;
 	private BitmapView bitmap;
+	private KeyboardButton keyboard;
 	int LastKey			  = -1;
 	private PointerInput pointer;
 	private int mouseX, mouseY;
@@ -210,6 +211,24 @@ class DisplayView extends RelativeLayout
 		// and positioned at (0, 0). Thanks to RelativeLayout.
 		bitmap = new BitmapView(context, app);
 		addView(bitmap);
+
+		// Bottom left corner is the only one where AROS screens and windows have no gadgets
+		keyboard = new KeyboardButton(context);
+		keyboard.setOnClickListener(new View.OnClickListener()
+		{
+			public void onClick(View v)
+			{
+				ToggleKeyboard();
+			}
+		});
+		int size = keyboard.GetSize();
+		RelativeLayout.LayoutParams lp = new RelativeLayout.LayoutParams(size, size);
+		lp.addRule(RelativeLayout.ALIGN_PARENT_BOTTOM);
+		lp.addRule(RelativeLayout.ALIGN_PARENT_LEFT);
+		addView(keyboard, lp);
+
+		// The second finger belongs to the gesture even if it lands on the button
+		setMotionEventSplittingEnabled(false);
 
 		pointer = new PointerInput(new PointerInput.Output()
 		{
@@ -393,6 +412,10 @@ class DisplayView extends RelativeLayout
 
 		if (e.getActionMasked() == MotionEvent.ACTION_SCROLL)
 			pointer.Wheel(e.getAxisValue(MotionEvent.AXIS_HSCROLL), -e.getAxisValue(MotionEvent.AXIS_VSCROLL));
+		else if ((e.getActionMasked() == MotionEvent.ACTION_BUTTON_PRESS) && (mouseButtons == 0) &&
+				 keyboard.Contains(e.getX(), e.getY()))
+			// The button has been clicked, AROS must not see this
+			return true;
 		else
 			HandleMouse(e);
 		return true;
@@ -426,35 +449,27 @@ class DisplayView extends RelativeLayout
 		return new BaseInputConnection(this, false);
 	}
 
-	// Phones have no keys for these functions:
-	// Volume up   - on-screen keyboard
-	// Volume down - right mouse button
-	private boolean ReportVolumeKey(int code, boolean down, boolean repeat)
+	private void ToggleKeyboard()
 	{
-		switch (code)
-		{
-		case KeyEvent.KEYCODE_VOLUME_UP:
-			if (down && !repeat)
-			{
-				InputMethodManager imm = (InputMethodManager)getContext().getSystemService(Context.INPUT_METHOD_SERVICE);
+		InputMethodManager imm = (InputMethodManager)getContext().getSystemService(Context.INPUT_METHOD_SERVICE);
 
-				requestFocus();
-				imm.toggleSoftInput(InputMethodManager.SHOW_FORCED, 0);
-			}
-			return true;
+		requestFocus();
+		imm.toggleSoftInput(InputMethodManager.SHOW_FORCED, 0);
+	}
 
-		case KeyEvent.KEYCODE_VOLUME_DOWN:
-			if (!repeat)
-				main.ReportKey(KeyEvent.KEYCODE_MENU, down ? 0 : IECODE_UP_PREFIX);
-			return true;
-		}
-		return false;
+	// These keys control sound volume, this is done by Android
+	private static boolean IsVolumeKey(int code)
+	{
+		return (code == KeyEvent.KEYCODE_VOLUME_UP) || (code == KeyEvent.KEYCODE_VOLUME_DOWN) ||
+			   (code == KeyEvent.KEYCODE_VOLUME_MUTE);
 	}
 
 	@Override
 	public boolean onKeyDown(int code, KeyEvent e)
 	{
-		if (ReportMouseKey(code, e, true) || ReportVolumeKey(code, true, e.getRepeatCount() != 0))
+		if (IsVolumeKey(code))
+			return super.onKeyDown(code, e);
+		if (ReportMouseKey(code, e, true))
 			return true;
 
 		// Android autorepeats keys if held down. Here we suppress this.
@@ -471,7 +486,9 @@ class DisplayView extends RelativeLayout
 	@Override
 	public boolean onKeyUp(int code, KeyEvent e)
 	{
-		if (ReportMouseKey(code, e, false) || ReportVolumeKey(code, false, false))
+		if (IsVolumeKey(code))
+			return super.onKeyUp(code, e);
+		if (ReportMouseKey(code, e, false))
 			return true;
 
 //		Log.v("AROS.Input", "KeyUp " + code);
@@ -487,6 +504,60 @@ class DisplayView extends RelativeLayout
 		main.ReportKey(code, IECODE_UP_PREFIX);
 
 		return true;
+	}
+}
+
+// Semi-transparent button which shows and hides Android's on-screen keyboard
+class KeyboardButton extends View
+{
+	private Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
+	private float dp;
+
+	public KeyboardButton(Context context)
+	{
+		super(context);
+		dp = getResources().getDisplayMetrics().density;
+		setContentDescription(context.getString(R.string.keyboard));
+		// Key events must always go to DisplayView
+		setFocusable(false);
+	}
+
+	// The recommended minimum for touch targets
+	public int GetSize()
+	{
+		return (int)(48 * dp);
+	}
+
+	public boolean Contains(float x, float y)
+	{
+		return (x >= getLeft()) && (x < getRight()) && (y >= getTop()) && (y < getBottom());
+	}
+
+	@Override
+	protected void drawableStateChanged()
+	{
+		super.drawableStateChanged();
+		invalidate();
+	}
+
+	@Override
+	protected void onDraw(Canvas c)
+	{
+		int alpha = isPressed() ? 0xE0 : 0x80;
+
+		// All sizes below are in dp
+		c.scale(dp, dp);
+
+		paint.setColor(0x202020 | (alpha << 24));
+		c.drawRoundRect(6, 10, 42, 38, 5, 5, paint);
+
+		paint.setColor(0xFFFFFF | (alpha << 24));
+		for (int row = 0; row < 2; row++)
+		{
+			for (int i = 0; i < 5; i++)
+				c.drawRect(11 + i * 5.5f, 15 + row * 6, 15 + i * 5.5f, 19 + row * 6, paint);
+		}
+		c.drawRect(16.5f, 28, 31.5f, 32, paint);
 	}
 }
 

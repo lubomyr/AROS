@@ -118,8 +118,8 @@ By default it is signed with ~/.android/debug.keystore.
  All AROS code for this target is compiled with -ffixed-x18, and the toolchain libraries must be too: Android's
 libraries use this register for a shadow call stack. Don't reuse a toolchain built for plain linux-aarch64.
 
- On the device "volume up" key shows and hides Android's on-screen keyboard, and "volume down" key acts as the
-right mouse button.
+ The semi-transparent button in the bottom left corner of the screen opens Android's on-screen keyboard. If the
+keyboard covers the button, close it with the 'Back' gesture or button.
 
  One finger on the touchscreen is the left mouse button, two fingers are the right one. The button is held while both
 fingers are down, and the pointer follows the first finger. So, in order to select a menu item, touch the screen with
