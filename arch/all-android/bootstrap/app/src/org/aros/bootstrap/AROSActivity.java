@@ -250,13 +250,14 @@ class DisplayView extends RelativeLayout
 	private KeyboardButton keyboard;
 	private PointerModeButton pointerMode;
 	private boolean relative;
-	int LastKey			  = -1;
 	private PointerInput pointer;
 	private int mouseX, mouseY;
 	private int mouseButtons = 0;
 	private int mouseKeys    = 0;
 
-	// Keys which have been reported as characters and not released yet
+	// Keys which AROS knows to be held down
+	private Set<Integer> held = new HashSet<Integer>();
+	// Keys which have been reported in some other way and not released yet
 	private Set<Integer> typed = new HashSet<Integer>();
 	// Text which hasn't been sent yet. Keyboard buffer in AROS is small, so long texts are sent in portions.
 	private StringBuilder pending = new StringBuilder();
@@ -601,8 +602,13 @@ class DisplayView extends RelativeLayout
 		main.ReportKey(code, IECODE_UP_PREFIX);
 	}
 
+	private boolean IsHeld(int left, int right)
+	{
+		return held.contains(left) || held.contains(right);
+	}
+
 	// AROS has its own keymaps and gets plain keys from us. This works as long as the key means the same
-	// as on American keyboard. Returns the character if it's a different one, for example a Cyrillic letter.
+	// as on American keyboard. Returns the character if the key alone doesn't tell it to AROS.
 	private int GetCharacter(int code, KeyEvent e)
 	{
 		int c = e.getUnicodeChar();
@@ -610,7 +616,50 @@ class DisplayView extends RelativeLayout
 		if (e.isCtrlPressed() || e.isMetaPressed() || (c < ' ') || (c > 0xFFFF))
 			return 0;
 
-		return (c == defaultMap.get(code, e.getMetaState())) ? 0 : c;
+		// For example a Cyrillic letter
+		if (c != defaultMap.get(code, e.getMetaState()))
+			return c;
+
+		// On-screen keyboards may set Shift only as a flag of the event, without pressing the key
+		if (e.isShiftPressed() != IsHeld(KeyEvent.KEYCODE_SHIFT_LEFT, KeyEvent.KEYCODE_SHIFT_RIGHT))
+			return c;
+
+		// Caps Lock is handled by Android
+		if (e.isCapsLockOn() && Character.isLetter(c))
+			return c;
+
+		switch (code)
+		{
+		// There are no such keys on Amiga keyboard
+		case KeyEvent.KEYCODE_AT:
+		case KeyEvent.KEYCODE_PLUS:
+		case KeyEvent.KEYCODE_STAR:
+		case KeyEvent.KEYCODE_POUND:
+			return c;
+		}
+		return 0;
+	}
+
+	// Presses the key together with modifiers which are set in the event, but aren't held down.
+	// Returns false if there are none.
+	private boolean PressWithModifiers(int code, KeyEvent e)
+	{
+		boolean shift = e.isShiftPressed() && !IsHeld(KeyEvent.KEYCODE_SHIFT_LEFT, KeyEvent.KEYCODE_SHIFT_RIGHT);
+		boolean ctrl  = e.isCtrlPressed() && !IsHeld(KeyEvent.KEYCODE_CTRL_LEFT, KeyEvent.KEYCODE_CTRL_RIGHT);
+
+		if (KeyEvent.isModifierKey(code) || !(shift || ctrl))
+			return false;
+
+		if (ctrl)
+			main.ReportKey(KeyEvent.KEYCODE_CTRL_LEFT, 0);
+		if (shift)
+			main.ReportKey(KeyEvent.KEYCODE_SHIFT_LEFT, 0);
+		PressKey(code);
+		if (shift)
+			main.ReportKey(KeyEvent.KEYCODE_SHIFT_LEFT, IECODE_UP_PREFIX);
+		if (ctrl)
+			main.ReportKey(KeyEvent.KEYCODE_CTRL_LEFT, IECODE_UP_PREFIX);
+		return true;
 	}
 
 	// On-screen keyboards send text this way if it can't be typed using American keyboard
@@ -681,12 +730,17 @@ class DisplayView extends RelativeLayout
 			return true;
 		}
 
+		if (PressWithModifiers(code, e))
+		{
+			typed.add(code);
+			return true;
+		}
+
 		// Android autorepeats keys if held down. Here we suppress this.
-		if (code != LastKey)
+		if (held.add(code) || (e.getRepeatCount() == 0))
 		{
 //			Log.v("AROS.Input", "KeyDown " + code);
 
-			LastKey = code;
 			main.ReportKey(code, 0);
 		}
 		return true;
@@ -704,13 +758,11 @@ class DisplayView extends RelativeLayout
 
 //		Log.v("AROS.Input", "KeyUp " + code);
 
-		if (LastKey == -1)
+		if (!held.remove(code))
 		{
 			// XPeria quirk: Backspace doesn't generate KeyDown event, only KeyUp
 			main.ReportKey(code, 0);
 		}
-		else
-			LastKey = -1;
 
 		main.ReportKey(code, IECODE_UP_PREFIX);
 

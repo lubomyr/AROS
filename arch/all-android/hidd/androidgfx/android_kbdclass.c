@@ -208,7 +208,57 @@ static const UWORD KeyTable[] =
     -1,                 /* AKEYCODE_BUTTON_THUMBR                                           */
     -1,                 /* AKEYCODE_BUTTON_START                                            */
     -1,                 /* AKEYCODE_BUTTON_SELECT                                           */
-    -1                  /* AKEYCODE_BUTTON_MODE                                             */
+    -1,                 /* AKEYCODE_BUTTON_MODE                                             */
+    RAWKEY_ESCAPE,      /* AKEYCODE_ESCAPE              - These and the following are on real keyboards */
+    RAWKEY_DELETE,      /* AKEYCODE_FORWARD_DEL         */
+    RAWKEY_CONTROL,     /* AKEYCODE_CTRL_LEFT           */
+    RAWKEY_CONTROL,     /* AKEYCODE_CTRL_RIGHT          */
+    -1,                 /* AKEYCODE_CAPS_LOCK           - The application sends uppercase letters instead */
+    RAWKEY_SCRLOCK,     /* AKEYCODE_SCROLL_LOCK         */
+    RAWKEY_LAMIGA,      /* AKEYCODE_META_LEFT           */
+    RAWKEY_RAMIGA,      /* AKEYCODE_META_RIGHT          */
+    -1,                 /* AKEYCODE_FUNCTION            */
+    RAWKEY_PRTSCREEN,   /* AKEYCODE_SYSRQ               */
+    RAWKEY_PAUSE,       /* AKEYCODE_BREAK               */
+    RAWKEY_HOME,        /* AKEYCODE_MOVE_HOME           */
+    RAWKEY_END,         /* AKEYCODE_MOVE_END            */
+    RAWKEY_INSERT,      /* AKEYCODE_INSERT              */
+    -1,                 /* AKEYCODE_FORWARD             */
+    RAWKEY_MEDIA2,      /* AKEYCODE_MEDIA_PLAY          */
+    RAWKEY_MEDIA2,      /* AKEYCODE_MEDIA_PAUSE         */
+    -1,                 /* AKEYCODE_MEDIA_CLOSE         */
+    -1,                 /* AKEYCODE_MEDIA_EJECT         */
+    -1,                 /* AKEYCODE_MEDIA_RECORD        */
+    RAWKEY_F1,          /* AKEYCODE_F1                  */
+    RAWKEY_F2,          /* AKEYCODE_F2                  */
+    RAWKEY_F3,          /* AKEYCODE_F3                  */
+    RAWKEY_F4,          /* AKEYCODE_F4                  */
+    RAWKEY_F5,          /* AKEYCODE_F5                  */
+    RAWKEY_F6,          /* AKEYCODE_F6                  */
+    RAWKEY_F7,          /* AKEYCODE_F7                  */
+    RAWKEY_F8,          /* AKEYCODE_F8                  */
+    RAWKEY_F9,          /* AKEYCODE_F9                  */
+    RAWKEY_F10,         /* AKEYCODE_F10                 */
+    RAWKEY_F11,         /* AKEYCODE_F11                 */
+    RAWKEY_F12,         /* AKEYCODE_F12                 */
+    RAWKEY_NUMLOCK,     /* AKEYCODE_NUM_LOCK            */
+    RAWKEY_KP_0,        /* AKEYCODE_NUMPAD_0            */
+    RAWKEY_KP_1,        /* AKEYCODE_NUMPAD_1            */
+    RAWKEY_KP_2,        /* AKEYCODE_NUMPAD_2            */
+    RAWKEY_KP_3,        /* AKEYCODE_NUMPAD_3            */
+    RAWKEY_KP_4,        /* AKEYCODE_NUMPAD_4            */
+    RAWKEY_KP_5,        /* AKEYCODE_NUMPAD_5            */
+    RAWKEY_KP_6,        /* AKEYCODE_NUMPAD_6            */
+    RAWKEY_KP_7,        /* AKEYCODE_NUMPAD_7            */
+    RAWKEY_KP_8,        /* AKEYCODE_NUMPAD_8            */
+    RAWKEY_KP_9,        /* AKEYCODE_NUMPAD_9            */
+    RAWKEY_KP_DIVIDE,   /* AKEYCODE_NUMPAD_DIVIDE       */
+    RAWKEY_KP_MULTIPLY, /* AKEYCODE_NUMPAD_MULTIPLY     */
+    RAWKEY_KP_MINUS,    /* AKEYCODE_NUMPAD_SUBTRACT     */
+    RAWKEY_KP_PLUS,     /* AKEYCODE_NUMPAD_ADD          */
+    RAWKEY_KP_DECIMAL,  /* AKEYCODE_NUMPAD_DOT          */
+    -1,                 /* AKEYCODE_NUMPAD_COMMA        */
+    RAWKEY_KP_ENTER     /* AKEYCODE_NUMPAD_ENTER        */
 };
 
 static inline void PostRawKey(struct kbd_data *data, UWORD code)
@@ -272,7 +322,7 @@ void AKbd_ReportKey(struct kbd_data *data, struct KeyEvent *e)
     UWORD code;
 
     /* Skip unknown codes */
-    if (e->code > AKEYCODE_BUTTON_MODE)
+    if (e->code >= sizeof(KeyTable) / sizeof(KeyTable[0]))
         return;
 
     switch (e->code)
