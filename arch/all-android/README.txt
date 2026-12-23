@@ -133,6 +133,11 @@ fingers are the right button here too. The choice is remembered.
  Sound works via android.audio AHI driver. AROS process has no access to Android services, so the driver sends data to
 the application through a pipe, and the application plays it. Recording is not supported.
 
+ Network needs no setup: bsdsocket.library passes calls of AROS and m68k programs to sockets of Android, so they use
+whatever connection the device has (Wi-Fi, mobile, VPN). Only IPv4 TCP and UDP are supported. Raw sockets (ping) and
+network configuration from AROS aren't, and POSIX read() and write() don't work with sockets. "HTTPGet <URL>" in Shell
+downloads a file, https:// is not supported by it. AROSTCP isn't needed and must not be installed.
+
  Internal storage, memory cards and USB drives are available as AROS disks if the user gives the application access to
 all files. This is asked once, before the first start, and can be changed later in Android settings. The application
 writes a mount entry for every volume (DEVS:DOSDrivers/AND0, AND1, ...) before AROS starts, so AROS has to be rebooted

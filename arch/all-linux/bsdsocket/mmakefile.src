@@ -1,0 +1,42 @@
+
+include $(SRCDIR)/config/aros.cfg
+
+# bsdsocket.library on top of the sockets of the host. It needs no set up: a
+# program uses whatever network the host has. It takes the place of a network
+# stack of AROS, so it is not a part of the desktop Linux port, which has one.
+
+FILES := \
+    init \
+    wait \
+    util \
+    socket \
+    io \
+    options \
+    base \
+    resolver \
+    netdb \
+    inet \
+    unsupported
+
+# all of what the network headers define
+USER_CPPFLAGS := -D__BSD_VISIBLE=1
+ifeq ($(AROS_TARGET_VARIANT),android)
+USER_CPPFLAGS += -DHOST_OS_android
+endif
+
+# resolver.c has a function that runs in a thread of the host, where nothing of
+# AROS may be called, not even a memcpy() that the compiler made of a loop
+USER_CFLAGS := -fno-tree-loop-distribute-patterns
+
+#MM- workbench-libs-complete : workbench-libs-bsdsocket-android-$(OPT_HOST_ANDROIDGFX)
+#MM- workbench-libs-bsdsocket-android-yes : \
+#MM     workbench-libs-bsdsocket-linux \
+#MM     workbench-network-common-c-httpget
+
+#MM workbench-libs-bsdsocket-linux : includes linklibs linklibs-stdc-static
+
+%build_module mmake=workbench-libs-bsdsocket-linux \
+    modname=bsdsocket modtype=library \
+    files="$(FILES)" uselibs="stdc.static"
+
+%common
