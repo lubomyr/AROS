@@ -145,6 +145,15 @@ void agfxInt(int pipe, int mode, void *data)
             
             break;
 
+        case cmd_Char:
+            /* A character in AROS character set */
+            ReadPipe(pipe, &status, sizeof(status), data);
+
+            if (XSD(data)->kbdhidd)
+                AKbd_ReportChar(XSD(data)->kbdhidd, status);
+
+            break;
+
         /*
          * TODO: Process cmd_Flush() here.
          *       It's not a good idea to call AllocMem() from within an interrupt,

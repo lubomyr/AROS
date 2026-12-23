@@ -8,7 +8,10 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
+import java.nio.CharBuffer;
+import java.nio.charset.CharacterCodingException;
 import java.nio.charset.Charset;
+import java.nio.charset.StandardCharsets;
 import java.util.Arrays;
 import java.util.List;
 
@@ -26,6 +29,23 @@ final class CharacterSet
 	static final int CYRILLIC = 2;
 
 	private static final String CYRILLIC_NAME = "windows-1251";
+	private static final String LATIN_NAME    = "ISO-8859-1";
+
+	// The keymap where all characters of the set can be typed
+	private static final String CYRILLIC_KEYMAP = "pc104_us1251";
+	private static final String LATIN_KEYMAP    = "usa";
+
+	// Layout of input.prefs
+	private static final int KEYMAP_SHORT = 0;
+	private static final int KEYMAP_LONG  = 48;
+	private static final int INPT_SIZE    = 116;
+
+	// Similar characters
+	private static final String SPECIAL     = "\u2018\u2019\u02BC\u201C\u201D\u201E\u2013\u2014\u00A0";
+	private static final String REPLACEMENT = "'''\"\"\"-- ";
+
+	// What the running AROS uses
+	private static String current = LATIN_NAME;
 
 	private static final List<String> LANGUAGES = Arrays.asList("uk", "be", "bg", "mk", "ru", "sr");
 
@@ -61,7 +81,23 @@ final class CharacterSet
 	// The name is for emul-handler
 	static String GetName(Context context)
 	{
-		return IsCyrillic(context) ? CYRILLIC_NAME : "ISO-8859-1";
+		return IsCyrillic(context) ? CYRILLIC_NAME : LATIN_NAME;
+	}
+
+	// Returns -1 if AROS doesn't have this character
+	static int Encode(char c)
+	{
+		try
+		{
+			// The encoder reports errors instead of replacing characters
+			return Charset.forName(current).newEncoder().encode(CharBuffer.wrap(new char[] {c})).get() & 0xFF;
+		}
+		catch (CharacterCodingException e)
+		{
+			int i = SPECIAL.indexOf(c);
+
+			return (i < 0) ? -1 : REPLACEMENT.charAt(i);
+		}
 	}
 
 	private static byte[] Read(File f) throws IOException
@@ -135,6 +171,76 @@ final class CharacterSet
 		return otag;
 	}
 
+	private static String GetString(byte[] data, int offset, int size)
+	{
+		int len = 0;
+
+		while ((len < size) && (data[offset + len] != 0))
+			len++;
+		return new String(data, offset, len, StandardCharsets.ISO_8859_1);
+	}
+
+	private static void PutString(byte[] data, int offset, int size, String s)
+	{
+		Arrays.fill(data, offset, offset + size, (byte)0);
+		System.arraycopy(s.getBytes(StandardCharsets.ISO_8859_1), 0, data, offset, s.length());
+	}
+
+	// The same settings which AROS has without this file
+	private static byte[] DefaultInputPrefs()
+	{
+		ByteBuffer data = ByteBuffer.allocate(12 + 8 + 6 + 8 + INPT_SIZE);
+
+		data.put("FORM".getBytes()).putInt(data.capacity() - 8).put("PREF".getBytes());
+		data.put("PRHD".getBytes()).putInt(6).put(new byte[6]);
+		data.put("INPT".getBytes()).putInt(INPT_SIZE);
+		data.position(data.position() + 16);
+		data.putShort((short)1);			// Pointer ticks
+		data.putInt(0).putInt(500000);		// Double click
+		data.putInt(0).putInt(500000);		// Key repeat delay
+		data.putInt(0).putInt(40000);		// Key repeat speed
+		data.putShort((short)1);			// Mouse acceleration
+		return data.array();
+	}
+
+	// Change the keymap unless the user has chosen some special one
+	private static void SetKeymap(File prefs, boolean cyrillic) throws IOException
+	{
+		if (!prefs.exists() && !cyrillic)
+			return;
+
+		prefs.getParentFile().mkdirs();
+
+		byte[] data = prefs.exists() ? Read(prefs) : DefaultInputPrefs();
+		ByteBuffer buf = ByteBuffer.wrap(data);
+
+		for (int i = 12; i + 8 <= data.length; )
+		{
+			int size = buf.getInt(i + 4);
+
+			if (size < 0 || size > data.length - i - 8)
+				break;
+			if (GetString(data, i, 4).equals("INPT") && (size >= INPT_SIZE))
+			{
+				int inpt = i + 8;
+				String name = GetString(data, inpt + KEYMAP_LONG, 64);
+
+				if (name.isEmpty())
+					name = GetString(data, inpt + KEYMAP_SHORT, 16);
+				if (cyrillic ? (name.isEmpty() || name.equals(LATIN_KEYMAP) || name.equals("pc104_usa")) : name.equals(CYRILLIC_KEYMAP))
+				{
+					String keymap = cyrillic ? CYRILLIC_KEYMAP : LATIN_KEYMAP;
+
+					PutString(data, inpt + KEYMAP_SHORT, 16, keymap);
+					PutString(data, inpt + KEYMAP_LONG, 64, keymap);
+					Write(prefs, data);
+				}
+				return;
+			}
+			i += 8 + size + (size & 1);
+		}
+	}
+
 	// Called before every start of AROS. Its files could be replaced since the last one.
 	static void Update(Context context, File root)
 	{
@@ -146,7 +252,8 @@ final class CharacterSet
 		boolean cyrillic = IsCyrillic(context);
 		boolean changed  = false;
 
-		Log.d("AROS", "Character set: " + GetName(context));
+		current = GetName(context);
+		Log.d("AROS", "Character set: " + current);
 		try
 		{
 			for (String[] font : FONTS)
@@ -183,10 +290,12 @@ final class CharacterSet
 			}
 			else if (table.delete())
 				name.delete();
+
+			SetKeymap(new File(env, "SYS/input.prefs"), cyrillic);
 		}
 		catch (IOException e)
 		{
-			Log.e("AROS", "Failed to set up fonts", e);
+			Log.e("AROS", "Failed to set up character set", e);
 		}
 
 		// AROS keeps the list of fonts here

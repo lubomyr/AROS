@@ -145,6 +145,12 @@ and "ttcourier" fonts are replaced with outline ones which contain Cyrillic lett
 chosen set are displayed as %XX codes, such files are still accessible. In mount entries the set is specified by Control
 keyword of emul-handler, this works on all Unix hosts. The system disk isn't converted.
 
+ Text is typed using Android's own layouts, both on on-screen and on physical keyboards. AROS receives plain keys, and
+if a character isn't available on American keyboard, the driver looks for a key combination which produces it in the
+current AROS keymap. With windows-1251 the default keymap is replaced with "pc104_us1251", where all characters of the
+set are available with Alt. A keymap chosen in Input preferences is left alone, characters which it lacks can't be typed.
+Characters missing in the chosen set are ignored.
+
  System-friendly m68k programs run via m68kemu.library, just start them as any others. They, and also Amiga fonts, need
 memory below 2 GB. The bootstrap looks for it, and AROS log tells the address: "RAM memory block allocated". If there's
 no free space large enough, AROS still works, but without these.

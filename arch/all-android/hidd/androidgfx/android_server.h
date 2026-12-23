@@ -10,6 +10,7 @@
 #define cmd_Key	       0x00000007
 #define cmd_Flush      0x00000008
 #define cmd_Hello      0x80000009
+#define cmd_Char       0x0000000A
 
 #define CMD_NEED_REPLY 0x80000000
 

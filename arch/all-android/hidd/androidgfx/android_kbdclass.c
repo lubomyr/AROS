@@ -11,6 +11,8 @@
 #include <hidd/keyboard.h>
 #include <oop/oop.h>
 
+#include <proto/exec.h>
+#include <proto/keymap.h>
 #include <proto/utility.h>
 #include <proto/oop.h>
 
@@ -52,6 +54,9 @@ OOP_Object *AKbd__Root__New(OOP_Class *cl, OOP_Object *o, struct pRoot_New *msg)
         }
         OOP_GetAttr(o, aHidd_Input_IrqHandlerData, (IPTR *)&data->callbackdata);
         D(bug("[AKbd] %s: callback data = %p\n", __func__, (APTR)data->callbackdata));
+        /* Works without it too, but only plain keys will be available */
+        data->keymapbase = OpenLibrary("keymap.library", 0);
+        data->held       = 0;
         XSD(cl)->kbdhidd = data;
     }
 
@@ -64,7 +69,11 @@ VOID AKbd__Root__Dispose(OOP_Class *cl, OOP_Object *o, OOP_Msg msg)
 {
     EnterFunc(bug("[AKbd] Dispose()\n"));
 
+    struct kbd_data *data = OOP_INST_DATA(cl, o);
+
     XSD(cl)->kbdhidd = NULL;
+    if (data->keymapbase)
+        CloseLibrary(data->keymapbase);
     OOP_DoSuperMethod(cl, o, msg);
 }
 
@@ -210,6 +219,54 @@ static inline void PostRawKey(struct kbd_data *data, UWORD code)
     data->callback(data->callbackdata, &kEvt);
 }
 
+/* Press and release modifiers so that only the given ones are held */
+static void SetModifiers(struct kbd_data *data, UBYTE from, UBYTE to)
+{
+    UWORD i;
+
+    for (i = 0; i < 8; i++)
+    {
+        /* Caps Lock is not held, it is toggled */
+        if (((from ^ to) & (1 << i)) && (RAWKEY_LSHIFT + i != RAWKEY_CAPSLOCK))
+            PostRawKey(data, (RAWKEY_LSHIFT + i) | ((to & (1 << i)) ? 0 : IECODE_UP_PREFIX));
+    }
+}
+
+/*
+ * Input of characters which come from Android as text. AROS programs understand only keys,
+ * so find out what has to be pressed in the current keymap.
+ */
+void AKbd_ReportChar(struct kbd_data *data, UBYTE c)
+{
+    struct Library *KeymapBase = data->keymapbase;
+    UBYTE keys[6];      /* Up to two dead keys and the character itself */
+    LONG i, num;
+
+    if (!KeymapBase)
+        return;
+
+    num = MapANSI((STRPTR)&c, 1, (STRPTR)keys, sizeof(keys) / 2, NULL);
+    D(bug("[AKbd] Character 0x%02X, %d keys\n", c, num));
+
+    for (i = 0; i < num; i++)
+    {
+        UBYTE qual = keys[i * 2 + 1];
+        UBYTE mods = 0;
+
+        if (qual & IEQUALIFIER_LSHIFT)
+            mods |= 1 << (RAWKEY_LSHIFT - RAWKEY_LSHIFT);
+        if (qual & IEQUALIFIER_CONTROL)
+            mods |= 1 << (RAWKEY_CONTROL - RAWKEY_LSHIFT);
+        if (qual & IEQUALIFIER_LALT)
+            mods |= 1 << (RAWKEY_LALT - RAWKEY_LSHIFT);
+
+        SetModifiers(data, data->held, mods);
+        PostRawKey(data, keys[i * 2]);
+        PostRawKey(data, keys[i * 2] | IECODE_UP_PREFIX);
+        SetModifiers(data, mods, data->held);
+    }
+}
+
 void AKbd_ReportKey(struct kbd_data *data, struct KeyEvent *e)
 {
     UWORD code;
@@ -241,6 +298,15 @@ void AKbd_ReportKey(struct kbd_data *data, struct KeyEvent *e)
 
         /* Ignore the key if there's no assignment */
         if (code != (UWORD)-1)
+        {
+            if (code >= RAWKEY_LSHIFT && code < RAWKEY_LSHIFT + 8)
+            {
+                if (e->flags & IECODE_UP_PREFIX)
+                    data->held &= ~(1 << (code - RAWKEY_LSHIFT));
+                else
+                    data->held |= 1 << (code - RAWKEY_LSHIFT);
+            }
             PostRawKey(data, code | e->flags);
+        }
     }
 }

@@ -17,6 +17,7 @@ import android.text.InputType;
 import android.util.Log;
 import android.view.Display;
 import android.view.InputDevice;
+import android.view.KeyCharacterMap;
 import android.view.KeyEvent;
 import android.view.MotionEvent;
 import android.view.PointerIcon;
@@ -31,6 +32,9 @@ import android.widget.RelativeLayout;
 import android.widget.Toast;
 
 import java.lang.String;
+import java.text.Normalizer;
+import java.util.HashSet;
+import java.util.Set;
 
 public class AROSActivity extends Activity
 {
@@ -251,6 +255,21 @@ class DisplayView extends RelativeLayout
 	private int mouseX, mouseY;
 	private int mouseButtons = 0;
 	private int mouseKeys    = 0;
+
+	// Keys which have been reported as characters and not released yet
+	private Set<Integer> typed = new HashSet<Integer>();
+	// Text which hasn't been sent yet. Keyboard buffer in AROS is small, so long texts are sent in portions.
+	private StringBuilder pending = new StringBuilder();
+	private final Runnable sendText = new Runnable()
+	{
+		public void run()
+		{
+			SendText(Math.min(pending.length(), 8));
+			if (pending.length() > 0)
+				postDelayed(this, 40);
+		}
+	};
+	private KeyCharacterMap defaultMap = KeyCharacterMap.load(KeyCharacterMap.VIRTUAL_KEYBOARD);
 
 	static final int IECODE_UP_PREFIX = 0x80;
 	static final String RELATIVE_POINTER = "RelativePointer";
@@ -563,7 +582,67 @@ class DisplayView extends RelativeLayout
 		attrs.inputType  = InputType.TYPE_NULL;
 		attrs.imeOptions = EditorInfo.IME_FLAG_NO_FULLSCREEN | EditorInfo.IME_FLAG_NO_EXTRACT_UI;
 
-		return new BaseInputConnection(this, false);
+		return new BaseInputConnection(this, false)
+		{
+			// We have no text here, AROS has it
+			@Override
+			public boolean deleteSurroundingText(int before, int after)
+			{
+				for (int i = 0; i < Math.min(before, 100); i++)
+					PressKey(KeyEvent.KEYCODE_DEL);
+				return true;
+			}
+		};
+	}
+
+	private void PressKey(int code)
+	{
+		main.ReportKey(code, 0);
+		main.ReportKey(code, IECODE_UP_PREFIX);
+	}
+
+	// AROS has its own keymaps and gets plain keys from us. This works as long as the key means the same
+	// as on American keyboard. Returns the character if it's a different one, for example a Cyrillic letter.
+	private int GetCharacter(int code, KeyEvent e)
+	{
+		int c = e.getUnicodeChar();
+
+		if (e.isCtrlPressed() || e.isMetaPressed() || (c < ' ') || (c > 0xFFFF))
+			return 0;
+
+		return (c == defaultMap.get(code, e.getMetaState())) ? 0 : c;
+	}
+
+	// On-screen keyboards send text this way if it can't be typed using American keyboard
+	@Override
+	public boolean onKeyMultiple(int code, int count, KeyEvent e)
+	{
+		String text = e.getCharacters();
+
+		if ((code != KeyEvent.KEYCODE_UNKNOWN) || (text == null))
+			return super.onKeyMultiple(code, count, e);
+
+		text = Normalizer.normalize(text, Normalizer.Form.NFC);
+		if (pending.length() > 0)
+			pending.append(text);
+		else
+		{
+			pending.append(text);
+			sendText.run();
+		}
+		return true;
+	}
+
+	private void SendText(int count)
+	{
+		for (char c : pending.substring(0, count).toCharArray())
+		{
+			if (c == '\n')
+				PressKey(KeyEvent.KEYCODE_ENTER);
+			else
+				main.ReportChar(c);
+		}
+		pending.delete(0, count);
 	}
 
 	private void ToggleKeyboard()
@@ -589,6 +668,19 @@ class DisplayView extends RelativeLayout
 		if (ReportMouseKey(code, e, true))
 			return true;
 
+		// Keep the order
+		SendText(pending.length());
+
+		int c = GetCharacter(code, e);
+
+		if (c != 0)
+		{
+			// Autorepeat is also welcome here
+			typed.add(code);
+			main.ReportChar((char)c);
+			return true;
+		}
+
 		// Android autorepeats keys if held down. Here we suppress this.
 		if (code != LastKey)
 		{
@@ -606,6 +698,8 @@ class DisplayView extends RelativeLayout
 		if (IsVolumeKey(code))
 			return super.onKeyUp(code, e);
 		if (ReportMouseKey(code, e, false))
+			return true;
+		if (typed.remove(code))
 			return true;
 
 //		Log.v("AROS.Input", "KeyUp " + code);

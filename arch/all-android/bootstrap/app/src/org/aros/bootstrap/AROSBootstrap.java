@@ -64,6 +64,7 @@ public class AROSBootstrap extends Application
 	static final int cmd_Key    = 0x00000007;
 	static final int cmd_Flush  = 0x00000008;
 	static final int cmd_Hello	= 0x80000009;
+	static final int cmd_Char   = 0x0000000A;
 	static final int cmd_Alert  = 0x00001000;
 
 	// Current procotol version, must match display driver
@@ -507,6 +508,15 @@ public class AROSBootstrap extends Application
 		if (Server == null)
 			return;
 		Server.ReplyCommand(cmd_Key, code, flags);
+	}
+
+	// The character is converted to the set used by AROS and ignored if it isn't there
+	public void ReportChar(char c)
+	{
+		int code = CharacterSet.Encode(c);
+
+		if ((Server != null) && (code >= 0))
+			Server.ReplyCommand(cmd_Char, code);
 	}
 
 	public void Resume()
