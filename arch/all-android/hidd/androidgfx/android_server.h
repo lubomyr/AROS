@@ -16,7 +16,7 @@
 #define STATUS_ACK	0
 #define STATUS_NAK	1
 
-#define PROTOCOL_VERSION 2	/* Current protocol version */
+#define PROTOCOL_VERSION 3	/* Current protocol version */
 
 /*
  * Display server data packets consist of ULONGs. This makes it simpler to parse them in Java code.
@@ -140,8 +140,11 @@ struct PointerEvent
 {
     ULONG x;
     ULONG y;
-    ULONG action;
+    ULONG action;	/* For cmd_Touch bits 8 - 15 hold button number (v3) */
 };
+
+#define POINTER_ACTION(a) ((a) & 0xFF)
+#define POINTER_BUTTON(a) (((a) >> 8) & 0xFF)
 
 struct KeyEvent
 {

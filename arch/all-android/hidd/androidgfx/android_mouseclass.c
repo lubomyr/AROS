@@ -161,6 +161,19 @@ void AMouse_ReportTouch(struct mouse_data *data, struct PointerEvent *pkt)
      *       Well, this is very experimental anyway.
      */
 
+    if (POINTER_ACTION(pkt->action) == AMOTION_EVENT_ACTION_SCROLL)
+    {
+        /* These are not coordinates, but signed numbers of wheel steps */
+        e.button = vHidd_Mouse_NoButton;
+        e.type   = vHidd_Mouse_WheelMotion;
+        e.x      = pkt->x;
+        e.y      = pkt->y;
+        e.flags  = vHidd_Mouse_Relative;
+
+        data->mouse_callback(data->callbackdata, &e);
+        return;
+    }
+
     e.button = vHidd_Mouse_NoButton;
     e.type   = vHidd_Mouse_Motion;
     e.x      = pkt->x;
@@ -169,15 +182,18 @@ void AMouse_ReportTouch(struct mouse_data *data, struct PointerEvent *pkt)
 
     data->mouse_callback(data->callbackdata, &e);
 
-    switch (pkt->action)
+    /* Android and HIDD count buttons in the same order: left, right, middle */
+    if (POINTER_BUTTON(pkt->action) > 2)
+        return;
+    e.button = vHidd_Mouse_Button1 + POINTER_BUTTON(pkt->action);
+
+    switch (POINTER_ACTION(pkt->action))
     {
     case AMOTION_EVENT_ACTION_DOWN:
-        e.button = vHidd_Mouse_Button1;
         e.type   = vHidd_Mouse_Press;
         break;
         
     case AMOTION_EVENT_ACTION_UP:
-        e.button = vHidd_Mouse_Button1;
         e.type   = vHidd_Mouse_Release;
         break;
 

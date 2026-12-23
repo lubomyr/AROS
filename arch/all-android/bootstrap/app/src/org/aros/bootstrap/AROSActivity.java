@@ -13,9 +13,12 @@ import android.os.Bundle;
 import android.text.InputType;
 import android.util.Log;
 import android.view.Display;
+import android.view.InputDevice;
 import android.view.KeyEvent;
 import android.view.MotionEvent;
+import android.view.PointerIcon;
 import android.view.View;
+import android.view.ViewConfiguration;
 import android.view.WindowManager;
 import android.view.inputmethod.BaseInputConnection;
 import android.view.inputmethod.EditorInfo;
@@ -190,10 +193,11 @@ class DisplayView extends RelativeLayout
 {
 	private AROSBootstrap main;
 	private BitmapView bitmap;
-	int LastPointerX      = -1;
-	int LastPointerY      = -1;
-	int LastPointerAction = -1;
 	int LastKey			  = -1;
+	private PointerInput pointer;
+	private int mouseX, mouseY;
+	private int mouseButtons = 0;
+	private int mouseKeys    = 0;
 
 	static final int IECODE_UP_PREFIX = 0x80;
 
@@ -206,6 +210,38 @@ class DisplayView extends RelativeLayout
 		// and positioned at (0, 0). Thanks to RelativeLayout.
 		bitmap = new BitmapView(context, app);
 		addView(bitmap);
+
+		pointer = new PointerInput(new PointerInput.Output()
+		{
+			private final Runnable timeout = new Runnable()
+			{
+				public void run()
+				{
+					pointer.Timeout();
+				}
+			};
+
+			public void Report(int x, int y, int action, int button)
+			{
+				main.ReportTouch(x, y, action, button);
+			}
+
+			public void StartTimer(int ms)
+			{
+				StopTimer();
+				postDelayed(timeout, ms);
+			}
+
+			public void StopTimer()
+			{
+				removeCallbacks(timeout);
+			}
+		});
+
+		// AROS draws its own mouse pointer
+		PointerIcon none = PointerIcon.getSystemIcon(context, PointerIcon.TYPE_NULL);
+		setPointerIcon(none);
+		bitmap.setPointerIcon(none);
 
 		setId(0);
 		setFocusable(true);
@@ -283,26 +319,93 @@ class DisplayView extends RelativeLayout
 		return true;
 	}
 
+	private static boolean IsMouse(MotionEvent e)
+	{
+		return e.isFromSource(InputDevice.SOURCE_MOUSE);
+	}
+
+	private void HandleMouse(MotionEvent e)
+	{
+		int buttons = e.getButtonState();
+		int action  = e.getActionMasked();
+
+		// Some devices don't tell which button is pressed
+		if ((buttons == 0) && ((action == MotionEvent.ACTION_DOWN) || (action == MotionEvent.ACTION_MOVE)))
+			buttons = MotionEvent.BUTTON_PRIMARY;
+		if (action == MotionEvent.ACTION_CANCEL)
+			buttons = 0;
+
+		mouseX = (int)e.getX() / main.Scale;
+		mouseY = (int)e.getY() / main.Scale;
+		mouseButtons = buttons;
+		pointer.Mouse(mouseX, mouseY, mouseButtons | mouseKeys);
+	}
+
 	@Override
 	public boolean onTouchEvent(MotionEvent e)
 	{
-		int x = (int)e.getX() / main.Scale;
-		int y = (int)e.getY() / main.Scale;
-		int action = e.getActionMasked();
-
-		// This filters out small touchscreen jitter. Since we round up coordinates to
-		// integers, we can get repeating actions, since the actual coordinates will differ by
-		// small fraction.
-		if ((x != LastPointerX) || (y != LastPointerY) || (action != LastPointerAction))
+		if (IsMouse(e))
 		{
-			LastPointerX      = x;
-			LastPointerY      = y;
-			LastPointerAction = action;
-
-//			Log.v("AROS.Input", "Touch action " + action + " at (" + x + ", " + y + ")");
-			main.ReportTouch(x, y, action);
+			HandleMouse(e);
+			return true;
 		}
 
+		int x = (int)e.getX() / main.Scale;
+		int y = (int)e.getY() / main.Scale;
+
+		switch (e.getActionMasked())
+		{
+		case MotionEvent.ACTION_DOWN:
+			pointer.Slop = ViewConfiguration.get(getContext()).getScaledTouchSlop() / main.Scale;
+			pointer.FirstFinger(x, y);
+			break;
+
+		case MotionEvent.ACTION_POINTER_DOWN:
+			pointer.SecondFinger();
+			break;
+
+		case MotionEvent.ACTION_MOVE:
+			pointer.FingerMoved(x, y);
+			break;
+
+		case MotionEvent.ACTION_POINTER_UP:
+			pointer.FingerUp(e.getActionIndex() == 0);
+			break;
+
+		case MotionEvent.ACTION_UP:
+			pointer.FingerUp(true);
+			break;
+
+		case MotionEvent.ACTION_CANCEL:
+			pointer.Cancel();
+			break;
+		}
+
+		return true;
+	}
+
+	// Mouse movement without buttons, additional buttons and the wheel
+	@Override
+	public boolean dispatchGenericMotionEvent(MotionEvent e)
+	{
+		if (!IsMouse(e))
+			return super.dispatchGenericMotionEvent(e);
+
+		if (e.getActionMasked() == MotionEvent.ACTION_SCROLL)
+			pointer.Wheel(e.getAxisValue(MotionEvent.AXIS_HSCROLL), -e.getAxisValue(MotionEvent.AXIS_VSCROLL));
+		else
+			HandleMouse(e);
+		return true;
+	}
+
+	// Some devices report the right mouse button as "Back" key
+	private boolean ReportMouseKey(int code, KeyEvent e, boolean down)
+	{
+		if ((code != KeyEvent.KEYCODE_BACK) || !e.isFromSource(InputDevice.SOURCE_MOUSE))
+			return false;
+
+		mouseKeys = down ? MotionEvent.BUTTON_SECONDARY : 0;
+		pointer.Mouse(mouseX, mouseY, mouseButtons | mouseKeys);
 		return true;
 	}
 
@@ -351,7 +454,7 @@ class DisplayView extends RelativeLayout
 	@Override
 	public boolean onKeyDown(int code, KeyEvent e)
 	{
-		if (ReportVolumeKey(code, true, e.getRepeatCount() != 0))
+		if (ReportMouseKey(code, e, true) || ReportVolumeKey(code, true, e.getRepeatCount() != 0))
 			return true;
 
 		// Android autorepeats keys if held down. Here we suppress this.
@@ -368,7 +471,7 @@ class DisplayView extends RelativeLayout
 	@Override
 	public boolean onKeyUp(int code, KeyEvent e)
 	{
-		if (ReportVolumeKey(code, false, false))
+		if (ReportMouseKey(code, e, false) || ReportVolumeKey(code, false, false))
 			return true;
 
 //		Log.v("AROS.Input", "KeyUp " + code);

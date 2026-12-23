@@ -121,6 +121,12 @@ libraries use this register for a shadow call stack. Don't reuse a toolchain bui
  On the device "volume up" key shows and hides Android's on-screen keyboard, and "volume down" key acts as the
 right mouse button.
 
+ One finger on the touchscreen is the left mouse button, two fingers are the right one. The button is held while both
+fingers are down, and the pointer follows the first finger. So, in order to select a menu item, touch the screen with
+two fingers, slide to the item and lift them. With 'Sticky menus' turned on in IControl preferences the menu stays
+open after a short two-finger tap, and the item can be selected by a normal tap.
+ A real mouse is supported with three buttons and a wheel.
+
  3. INSTALLING.
 
  In order to install AROS on your Android device, you need:

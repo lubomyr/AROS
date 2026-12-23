@@ -61,7 +61,7 @@ public class AROSBootstrap extends Application
 	static final int cmd_Alert  = 0x00001000;
 
 	// Current procotol version, must match display driver
-	static final int PROTOCOL_VERSION = 2;
+	static final int PROTOCOL_VERSION = 3;
 
 	// Some Linux signals
 	static final int SIGUSR2 = 12;
@@ -448,11 +448,13 @@ public class AROSBootstrap extends Application
 		Server.ReplyCommand(cmd_Mouse, x, y, action);
 	}
 
-	public void ReportTouch(int x, int y, int action)
+	// The button is meaningful only if it's pressed or released: 0 - left, 1 - right, 2 - middle.
+	// Wheel events have movement in x and y instead of coordinates.
+	public void ReportTouch(int x, int y, int action, int button)
 	{
 		if (Server == null)
 			return;
-		Server.ReplyCommand(cmd_Touch, x, y, action);
+		Server.ReplyCommand(cmd_Touch, x, y, action | (button << 8));
 	}
 
 	public void ReportKey(int code, int flags)
