@@ -570,9 +570,12 @@ D(bug("] VIEWMODES %x [", drawericon->do_DrawerData->dd_ViewModes));
 D(bug("]\n"));
         }
 
-        if (isVolume &&
-                (((geticon_isdefault) && (_newIconWin__VOLVIEWMODE == MUIV_IconWindow_VolumeInfoMode_ShowAllIfNoInfo)) ||
-                (_newIconWin__VOLVIEWMODE == MUIV_IconWindow_VolumeInfoMode_ShowAll)))
+        /*
+         * A drawer without an icon is visible only if all files are shown,
+         * so it's opened the same way. Otherwise it may look empty.
+         */
+        if (((geticon_isdefault) && (_newIconWin__VOLVIEWMODE == MUIV_IconWindow_VolumeInfoMode_ShowAllIfNoInfo)) ||
+                (isVolume && (_newIconWin__VOLVIEWMODE == MUIV_IconWindow_VolumeInfoMode_ShowAll)))
         {
             D(bug("[Wanderer:IconWindow] %s: setting 'SHOW ALL FILES'\n", __PRETTY_FUNCTION__));
             forceshowall = TRUE;

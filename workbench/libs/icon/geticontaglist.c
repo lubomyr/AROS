@@ -309,6 +309,10 @@
             icon = GetBuiltinIcon(type);
             D(bug("[%s] Using builtin icon %p, type %d\n",  __func__, icon, type));
         }
+
+        /* The object has no own icon */
+        if (icon != NULL)
+            SET_ISDEFAULTICON(TRUE);
     }
 
 
