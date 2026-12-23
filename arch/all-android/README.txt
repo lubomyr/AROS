@@ -130,6 +130,9 @@ slide a finger to move the pointer, tap to click where the pointer is, tap and t
 fingers are the right button here too. The choice is remembered.
  A real mouse is supported with three buttons and a wheel, and doesn't depend on this mode.
 
+ Sound works via android.audio AHI driver. AROS process has no access to Android services, so the driver sends data to
+the application through a pipe, and the application plays it. Recording is not supported.
+
  3. INSTALLING.
 
  In order to install AROS on your Android device, you need:

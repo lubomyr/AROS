@@ -642,6 +642,7 @@ ac_includes_default="\
 ac_header_c_list=
 ac_subst_vars='LTLIBOBJS
 LIBOBJS
+HAVE_ANDROID
 HAVE_WASAPI
 HAVE_PULSEAUDIO
 HAVE_ALSA
@@ -5638,6 +5639,56 @@ then :
 printf "%s\n" "Hosted WASAPI Driver will be built" >&6; }; HAVE_WASAPI=1
 fi
 
+{ printf "%s\n" "$as_me:${as_lineno-$LINENO}: checking for ANDROIDA_Init in -landroid-bridge" >&5
+printf %s "checking for ANDROIDA_Init in -landroid-bridge... " >&6; }
+if test ${ac_cv_lib_android_bridge_ANDROIDA_Init+y}
+then :
+  printf %s "(cached) " >&6
+else case e in #(
+  e) ac_check_lib_save_LIBS=$LIBS
+LIBS="-landroid-bridge  $LIBS"
+cat confdefs.h - <<_ACEOF >conftest.$ac_ext
+/* end confdefs.h.  */
+
+/* Override any GCC internal prototype to avoid an error.
+   Use char because int might match the return type of a GCC
+   builtin and then its argument prototype would still apply.
+   The 'extern "C"' is for builds by C++ compilers;
+   although this is not generally supported in C code supporting it here
+   has little cost and some practical benefit (sr 110532).  */
+#ifdef __cplusplus
+extern "C"
+#endif
+char ANDROIDA_Init (void);
+int
+main (void)
+{
+return ANDROIDA_Init ();
+  ;
+  return 0;
+}
+_ACEOF
+if ac_fn_c_try_link "$LINENO"
+then :
+  ac_cv_lib_android_bridge_ANDROIDA_Init=yes
+else case e in #(
+  e) ac_cv_lib_android_bridge_ANDROIDA_Init=no ;;
+esac
+fi
+rm -f core conftest.err conftest.$ac_objext conftest.beam \
+    conftest$ac_exeext conftest.$ac_ext
+LIBS=$ac_check_lib_save_LIBS ;;
+esac
+fi
+{ printf "%s\n" "$as_me:${as_lineno-$LINENO}: result: $ac_cv_lib_android_bridge_ANDROIDA_Init" >&5
+printf "%s\n" "$ac_cv_lib_android_bridge_ANDROIDA_Init" >&6; }
+if test "x$ac_cv_lib_android_bridge_ANDROIDA_Init" = xyes
+then :
+   { printf "%s\n" "$as_me:${as_lineno-$LINENO}: result: Hosted Android Driver will be built" >&5
+printf "%s\n" "Hosted Android Driver will be built" >&6; }; HAVE_ANDROID=1
+fi
+
+
 
 
 
@@ -6015,7 +6066,7 @@ printf "%s\n" "#define AC_APPLE_UNIVERSAL_BUILD 1" >>confdefs.h
 
 
 
-ac_config_files="$ac_config_files Makefile AHI/Makefile AHI-Handler/Makefile AddAudioModes/Makefile Device/Makefile Docs/Makefile Drivers/Makefile Drivers/Common/Makefile.common Drivers/Device/Makefile Drivers/Filesave/Makefile Drivers/Void/Makefile Drivers/ac97/Makefile Drivers/VIA-AC97/Makefile Drivers/HDAudio/Makefile Drivers/CMI8738/Makefile Drivers/SB128/Makefile Drivers/EMU10kx/Makefile Drivers/Envy24HT/Makefile Drivers/Envy24/Makefile Drivers/Alsa/Makefile Drivers/OSS/Makefile Drivers/PulseAudio/Makefile Drivers/WASAPI/Makefile Drivers/RPiPWM/Makefile Drivers/RPiHDMI/Makefile Drivers/RPiI2S/Makefile Drivers/NVHDMI/Makefile Drivers/AMDHDMI/Makefile Examples/Makefile Examples/Device/PlayTest/Makefile Examples/Extras/CloneAudioModes/Makefile Examples/Low-level/PlaySineEverywhere/Makefile Examples/Low-level/Test-7.1/Makefile Examples/Low-level/ScanAudioModes/Makefile Include/Makefile"
+ac_config_files="$ac_config_files Makefile AHI/Makefile AHI-Handler/Makefile AddAudioModes/Makefile Device/Makefile Docs/Makefile Drivers/Makefile Drivers/Common/Makefile.common Drivers/Device/Makefile Drivers/Filesave/Makefile Drivers/Void/Makefile Drivers/ac97/Makefile Drivers/VIA-AC97/Makefile Drivers/HDAudio/Makefile Drivers/CMI8738/Makefile Drivers/SB128/Makefile Drivers/EMU10kx/Makefile Drivers/Envy24HT/Makefile Drivers/Envy24/Makefile Drivers/Alsa/Makefile Drivers/Android/Makefile Drivers/OSS/Makefile Drivers/PulseAudio/Makefile Drivers/WASAPI/Makefile Drivers/RPiPWM/Makefile Drivers/RPiHDMI/Makefile Drivers/RPiI2S/Makefile Drivers/NVHDMI/Makefile Drivers/AMDHDMI/Makefile Examples/Makefile Examples/Device/PlayTest/Makefile Examples/Extras/CloneAudioModes/Makefile Examples/Low-level/PlaySineEverywhere/Makefile Examples/Low-level/Test-7.1/Makefile Examples/Low-level/ScanAudioModes/Makefile Include/Makefile"
 
 ac_config_commands="$ac_config_commands default"
 
@@ -6733,6 +6784,7 @@ do
     "Drivers/Envy24HT/Makefile") CONFIG_FILES="$CONFIG_FILES Drivers/Envy24HT/Makefile" ;;
     "Drivers/Envy24/Makefile") CONFIG_FILES="$CONFIG_FILES Drivers/Envy24/Makefile" ;;
     "Drivers/Alsa/Makefile") CONFIG_FILES="$CONFIG_FILES Drivers/Alsa/Makefile" ;;
+    "Drivers/Android/Makefile") CONFIG_FILES="$CONFIG_FILES Drivers/Android/Makefile" ;;
     "Drivers/OSS/Makefile") CONFIG_FILES="$CONFIG_FILES Drivers/OSS/Makefile" ;;
     "Drivers/PulseAudio/Makefile") CONFIG_FILES="$CONFIG_FILES Drivers/PulseAudio/Makefile" ;;
     "Drivers/WASAPI/Makefile") CONFIG_FILES="$CONFIG_FILES Drivers/WASAPI/Makefile" ;;

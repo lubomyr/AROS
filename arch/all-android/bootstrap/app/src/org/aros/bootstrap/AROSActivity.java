@@ -11,6 +11,7 @@ import android.graphics.Canvas;
 import android.graphics.Paint;
 import android.graphics.Path;
 import android.graphics.Point;
+import android.media.AudioManager;
 import android.os.Bundle;
 import android.text.InputType;
 import android.util.Log;
@@ -54,6 +55,8 @@ public class AROSActivity extends Activity
     	super.onCreate(savedInstanceState);
         setContentView(rootView);
         HideSystemBars();
+        // Volume keys control our sound even while it's silent
+        setVolumeControlStream(AudioManager.STREAM_MUSIC);
 
     	// Notify application object about our creation
     	app.ui = this;

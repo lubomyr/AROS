@@ -31,6 +31,7 @@ HAVE_ALSA       = @HAVE_ALSA@
 HAVE_OSS        = @HAVE_OSS@
 HAVE_PULSEAUDIO = @HAVE_PULSEAUDIO@
 HAVE_WASAPI     = @HAVE_WASAPI@
+HAVE_ANDROID    = @HAVE_ANDROID@
 
 #
 # Targets
@@ -83,6 +84,10 @@ endif
 
 ifneq ($(strip $(HAVE_WASAPI)),)
 SUBDIRS		+= WASAPI
+endif
+
+ifneq ($(strip $(HAVE_ANDROID)),)
+SUBDIRS		+= Android
 endif
 
 #

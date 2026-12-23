@@ -300,6 +300,12 @@
 		<td>&lt;aros@aros.org&gt;</td>
 	</tr>
 	<tr>
+		<td>48</td>
+		<td>Android/AROS</td>
+		<td>The AROS Dev Team</td>
+		<td>&lt;aros@aros.org&gt;</td>
+	</tr>
+	<tr>
 		<td>200</td>
 		<td>via-ac97/AROS</td>
 		<td>Davy Wentzler</td>

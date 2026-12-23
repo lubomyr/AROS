@@ -7,6 +7,7 @@
 #include <sys/wait.h>
 
 #include <errno.h>
+#include <fcntl.h>
 #include <pthread.h>
 #include <signal.h>
 #include <stdint.h>
@@ -45,6 +46,12 @@
 /* Interface with the display driver */
 int DisplayPipe;
 int InputPipe;
+
+/* Sound data for the application, used by android.audio AHI driver */
+int AudioPipe;
+
+/* This is 85 ms of 16-bit stereo at 48 KHz. Larger buffer means larger delay. */
+#define AUDIO_PIPE_SIZE 16384
 
 /*
  * Text of an alert is passed here. Kickstart's own data is private to AROS process
@@ -129,12 +136,13 @@ int kick(int (*addr)(), struct TagItem *msg)
  * Similar to generic UNIX one, but waits for AROS to exit in a separate thread.
  * When this method successfully exits, a display pipe server is run on Java side.
  */
-int Java_org_aros_bootstrap_AROSBootstrap_Kick(JNIEnv* env, jobject this, jobject readfd, jobject writefd)
+int Java_org_aros_bootstrap_AROSBootstrap_Kick(JNIEnv* env, jobject this, jobject readfd, jobject writefd, jobject audiofd)
 {
     pthread_t waiter;
     sigset_t sigs;
     int displaypipe[2];
     int inputpipe[2];
+    int audiopipe[2];
     int i;
     jclass class_fdesc = (*env)->GetObjectClass(env, readfd);
     /*
@@ -176,6 +184,20 @@ int Java_org_aros_bootstrap_AROSBootstrap_Kick(JNIEnv* env, jobject this, jobjec
         return -1;
     }
 
+    if (pipe(audiopipe))
+    {
+        close(displaypipe[0]);
+        close(displaypipe[1]);
+        close(inputpipe[0]);
+        close(inputpipe[1]);
+
+        DisplayError("Failed to create audio pipe: %s", strerror(errno));
+        return -1;
+    }
+    fcntl(audiopipe[1], F_SETPIPE_SZ, AUDIO_PIPE_SIZE);
+    /* AROS process must never block, or all its tasks will */
+    fcntl(audiopipe[1], F_SETFL, O_NONBLOCK);
+
     D(kprintf("[Bootstrap] Launching kickstart...\n"));
     AROS_pid = fork();
 
@@ -186,6 +208,8 @@ int Java_org_aros_bootstrap_AROSBootstrap_Kick(JNIEnv* env, jobject this, jobjec
         close(displaypipe[1]);
         close(inputpipe[0]);
         close(inputpipe[1]);
+        close(audiopipe[0]);
+        close(audiopipe[1]);
 
         DisplayError("Failed to run kickstart!");
         return -1;
@@ -194,13 +218,18 @@ int Java_org_aros_bootstrap_AROSBootstrap_Kick(JNIEnv* env, jobject this, jobjec
         /* Set up client side of pipes */
         DisplayPipe = displaypipe[1];
         InputPipe   = inputpipe[0];
+        AudioPipe   = audiopipe[1];
         close(displaypipe[0]);
         close(inputpipe[1]);
+        close(audiopipe[0]);
 
         /* Don't outlive the application, and drop signal mask of Java VM */
         prctl(PR_SET_PDEATHSIG, SIGKILL);
         sigemptyset(&sigs);
         sigprocmask(SIG_SETMASK, &sigs, NULL);
+
+        /* Drivers check for errors. AROS must survive if the application stops playing the sound. */
+        signal(SIGPIPE, SIG_IGN);
 
         D(kprintf("[Bootstrap] entering kernel at %p...\n", EntryPoint));
         i = EntryPoint(BootMsg, AROS_BOOT_MAGIC);
@@ -213,8 +242,10 @@ int Java_org_aros_bootstrap_AROSBootstrap_Kick(JNIEnv* env, jobject this, jobjec
     /* Set up server side of pipes */
     (*env)->SetIntField(env, readfd, field_fd, displaypipe[0]);
     (*env)->SetIntField(env, writefd, field_fd, inputpipe[1]);
+    (*env)->SetIntField(env, audiofd, field_fd, audiopipe[0]);
     close(displaypipe[1]);
     close(inputpipe[0]);
+    close(audiopipe[1]);
 
     i = pthread_create(&waiter, NULL, childWaiter, (void *)(intptr_t)AROS_pid);
     if (i)

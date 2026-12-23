@@ -1,0 +1,15 @@
+#
+#  Makefile.in for Android "virtual" sound card driver
+#
+
+VPATH		= @srcdir@
+
+srcdir		= @srcdir@
+
+DRIVER		= android.audio
+MODEFILE	= ANDROID
+
+OBJECTS		= android-init.o android-main.o android-playslave.o android-accel.o
+LIBS		= -landroid-bridge
+
+include ../Common/Makefile.common

@@ -215,10 +215,11 @@ public class AROSBootstrap extends Application
 	{
 	    FileDescriptor readfd  = new FileDescriptor();
 	    FileDescriptor writefd = new FileDescriptor();
+	    FileDescriptor audiofd = new FileDescriptor();
 
 	    Log.d("AROS", "Starting AROS...");
 
-		int rc = Kick(readfd, writefd);
+		int rc = Kick(readfd, writefd, audiofd);
 
 		if (rc == 0)
 		{
@@ -227,6 +228,9 @@ public class AROSBootstrap extends Application
 			// Initialize and run display server thread
 	        AROSBootstrap.this.Server = new DisplayServer(AROSBootstrap.this, readfd, writefd);
 	        AROSBootstrap.this.Server.start();
+
+	        // It exits when AROS does
+	        new AudioServer(audiofd).start();
 		}
 	}
 
@@ -523,7 +527,7 @@ public class AROSBootstrap extends Application
 
 	// libAROSBootstrap native methods
     private native int Load(String dir);
-    private native int Kick(FileDescriptor rfd, FileDescriptor wfd);
+    private native int Kick(FileDescriptor rfd, FileDescriptor wfd, FileDescriptor audiofd);
     private native int Kill(int signal);
     private native ByteBuffer MapMemory(long addr, int size);
     private native byte[] GetString(long addr);

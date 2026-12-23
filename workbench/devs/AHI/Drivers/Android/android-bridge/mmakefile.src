@@ -1,0 +1,13 @@
+# Copyright (C) 2026, The AROS Development Team. All rights reserved.
+
+include $(SRCDIR)/config/aros.cfg
+
+# Android variant always has its own display driver, this is how we recognize it
+#MM- AHI-android-bridge-linux : linklibs-android-bridge-$(OPT_HOST_ANDROIDGFX)
+#MM- linklibs-android-bridge-yes : AHI-linklibs-android-bridge
+
+%build_linklib mmake=AHI-linklibs-android-bridge \
+  libname=android-bridge \
+  files="android_audio"
+
+%common
