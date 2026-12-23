@@ -17,10 +17,11 @@ include $(SRCDIR)/config/aros.cfg
 #MM- workbench-libs-m68kjit-build-riscv64 : workbench-libs-m68kjit
 
 # Generate ENVARC:M68KEMU_CPU=auto only when m68kjit.library is installed
-# on a standalone target whose CPU has a code generator (m68kjit executes
-# translated code only in the standalone flavour).
+# on a target where m68kjit executes translated code: standalone ones whose
+# CPU has a code generator, and AArch64 Linux hosted.
 #MM- workbench-libs-m68kjit : workbench-libs-m68kjit-envarc-$(FLAVOUR)-$(AROS_TARGET_CPU)
 #MM- workbench-libs-m68kjit-envarc-standalone-aarch64 : workbench-libs-m68kjit-envarc
+#MM- workbench-libs-m68kjit-envarc-emulation-aarch64 : workbench-libs-m68kjit-envarc
 #MM- workbench-libs-m68kjit-envarc-standalone-riscv64 : workbench-libs-m68kjit-envarc
 #MM- workbench-libs-m68kjit-envarc-standalone-x86_64 : workbench-libs-m68kjit-envarc
 
@@ -29,6 +30,11 @@ FILES := m68kjit_library m68kjit_engine m68kjit_translate m68kjit_backend m68kji
 # the interface the engine implements is m68kemu's
 USER_CPPFLAGS := -I$(SRCDIR)/rom/m68kemu
 USER_LDFLAGS := -static
+
+# hosted on Linux (and Android) ordinary RAM can be written and run, too
+ifeq ($(AROS_TARGET_ARCH)-$(AROS_TARGET_CPU),linux-aarch64)
+USER_CPPFLAGS += -DM68KJIT_PLAT_RUNS=1
+endif
 
 %build_module mmake=workbench-libs-m68kjit \
     modname=m68kjit modtype=library \

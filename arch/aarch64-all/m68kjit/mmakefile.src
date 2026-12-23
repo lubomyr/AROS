@@ -8,6 +8,11 @@ include $(SRCDIR)/config/aros.cfg
 # the core's headers, and the interface of rom/m68kemu they implement
 USER_INCLUDES := -I$(SRCDIR)/workbench/libs/m68kjit -I$(SRCDIR)/rom/m68kemu
 
+# hosted on Linux (and Android) ordinary RAM can be written and run, too
+ifeq ($(AROS_TARGET_ARCH)-$(AROS_TARGET_CPU),linux-aarch64)
+USER_CPPFLAGS += -DM68KJIT_PLAT_RUNS=1
+endif
+
 %build_archspecific \
   mainmmake=workbench-libs-m68kjit modname=m68kjit maindir=workbench/libs/m68kjit \
   arch=aarch64 files="m68kjit_backend"

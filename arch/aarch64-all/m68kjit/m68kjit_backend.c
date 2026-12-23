@@ -339,20 +339,20 @@ static void emit_mov32(struct HJEmit *e, int rd, uint32_t v)
    ------------------------------------------------------------------ */
 
 /* Host registers inside translated code. D0-D7 live in w0-w7 and A0-A7 in
-   w8-w15 from the enter trampoline to the exit trampoline. x16, x17 and
-   x18 are caller-saved: C code called from translated code may change
-   them, so the slow path glue keeps x16 and x18 around its call and takes
+   w8-w15 from the enter trampoline to the exit trampoline. x16 and x17
+   are caller-saved: C code called from translated code may change
+   them, so the slow path glue keeps x16 around its call and takes
    the result in x17. x19 to x28 are callee-saved and the trampolines save
-   them; x23 is saved with x24 and has no use. */
+   them. x18 isn't used: Darwin and Android reserve it. */
 #define REG_D(n)  (n)
 #define REG_A(n)  (8 + (n))
 #define R_ADDR    16  /* guest address of an access; the slow path keeps it */
 #define R_VAL     17  /* value loaded, or to be stored */
-#define R_SRC     18  /* immediate operand; the slow path keeps it */
 #define R_STATE   19
 #define R_MEM     20
 #define R_FLAGS   21  /* X N Z C V in bits 4..0: NZCV in the order of A64 */
 #define R_BUDGET  22
+#define R_SRC     23  /* immediate operand; the slow path keeps it */
 #define R_LIMIT   24  /* mem_size - 3. A successful host write overlapping a
                          read/write host range makes this 0 until run cleanup. */
 #define R_SCR     25  /* scratch inside an access; slow path kind */

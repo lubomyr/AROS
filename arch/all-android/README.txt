@@ -154,6 +154,9 @@ Characters missing in the chosen set are ignored.
  System-friendly m68k programs run via m68kemu.library, just start them as any others. They, and also Amiga fonts, need
 memory below 2 GB. The bootstrap looks for it, and AROS log tells the address: "RAM memory block allocated". If there's
 no free space large enough, AROS still works, but without these.
+Their code is translated to AArch64 one by m68kjit.library. If some program doesn't work correctly, try the interpreter,
+which is slower: "SetEnv M68KEMU_CPU interpreter" in Shell affects programs started after this, and "SetEnv M68KEMU_CPU
+auto" turns the translation on again. AROS log tells which one a program runs on.
 
  3. INSTALLING.
 

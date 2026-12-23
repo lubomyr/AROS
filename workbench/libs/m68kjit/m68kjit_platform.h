@@ -14,7 +14,8 @@
 
 /* 1 where code the translator writes can be run. A build for a host says
    so itself. Without that this is AROS: hosted AROS has another contract
-   for executable memory, so only the standalone flavour runs code. */
+   for executable memory, so only the standalone flavour runs code, and the
+   hosts where that was checked: the mmakefiles say so. */
 #ifndef M68KJIT_PLAT_RUNS
 #include <aros/config.h>
 #define M68KJIT_PLAT_RUNS (AROS_FLAVOUR == AROS_FLAVOUR_STANDALONE)
