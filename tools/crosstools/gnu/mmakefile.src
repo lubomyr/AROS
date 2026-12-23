@@ -121,6 +121,11 @@ ifneq (,$(findstring mcmodel=large,$(ISA_FLAGS)))
 GCC_TARGET_CFLAGS += -mcmodel=large
 GCC_TARGET_CXXFLAGS += -mcmodel=large
 endif
+# Android reserves x18, runtime libraries must leave it alone too
+ifneq (,$(findstring ffixed-x18,$(ISA_FLAGS)))
+GCC_TARGET_CFLAGS += -ffixed-x18
+GCC_TARGET_CXXFLAGS += -ffixed-x18
+endif
 
 ifneq (,$(GCC_TARGET_CFLAGS))
 GCC_COMMON_OPTS += --with-target-cflags="$(GCC_TARGET_CFLAGS)"

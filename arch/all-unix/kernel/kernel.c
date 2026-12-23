@@ -31,6 +31,7 @@
 #include <stdio.h>
 #include <string.h>
 #include <signal.h>
+#include <sys/mman.h>
 #include <unistd.h>
 
 #undef timeval
@@ -208,6 +209,9 @@ static const char *kernel_functions[] =
     "pthread_kill",
     "pthread_sigmask",
 #endif
+#ifdef USE_SIGNAL_STACK
+    "sigaltstack",
+#endif
     NULL
 };
 
@@ -267,6 +271,24 @@ int core_Start(void *libc)
 #endif
     SIGEMPTYSET(&sa.sa_mask);
     sa.sa_flags = SA_RESTART;
+
+#ifdef USE_SIGNAL_STACK
+    {
+        stack_t ss = {};
+
+        ss.ss_sp = pd->iface->mmap(NULL, SIGNAL_STACK_SIZE, PROT_READ|PROT_WRITE, MAP_PRIVATE|MAP_ANONYMOUS, -1, 0);
+        AROS_HOST_BARRIER
+        ss.ss_size = SIGNAL_STACK_SIZE;
+        if (ss.ss_sp == MAP_FAILED || pd->iface->sigaltstack(&ss, NULL))
+        {
+            krnPanic(KernelBase, "Failed to set up signal stack");
+            return FALSE;
+        }
+        AROS_HOST_BARRIER
+        /* Nested signals continue on the same stack. Task switching replaces only the saved context. */
+        sa.sa_flags |= SA_ONSTACK;
+    }
+#endif
 
     /*
      * These ones we consider as processor traps.

@@ -7,6 +7,7 @@
 
 #include <dlfcn.h>
 #include <errno.h>
+#include <stdint.h>
 #include <stdio.h>
 #include <string.h>
 #include <unistd.h>
@@ -19,7 +20,7 @@
 #define D(x)
 
 /* These variables are used by DisplayError() */
-JNIEnv   *Java_Env;
+JavaVM   *Java_VM;
 jobject   Java_Object;
 jmethodID DisplayError_mid;
 jmethodID HandleExit_mid;
@@ -44,8 +45,9 @@ int Java_org_aros_bootstrap_AROSBootstrap_Load(JNIEnv* env, jobject this, jstrin
     const char *arospath;
     int res;
 
-    Java_Env    = env;
-    Java_Object = this;
+    /* Local references are valid only until we return, and only in this thread */
+    if (!Java_Object)
+        Java_Object = (*env)->NewGlobalRef(env, this);
     Java_Class  = (*env)->GetObjectClass(env, this);
 
     DisplayError_mid = (*env)->GetMethodID(env, Java_Class, "DisplayError", "(Ljava/lang/String;)V");
@@ -71,41 +73,35 @@ int Java_org_aros_bootstrap_AROSBootstrap_Load(JNIEnv* env, jobject this, jstrin
 /*
  * Wrap a given memory region into ByteBuffer object.
  * Needed for accessing AROS shared RAM.
- * FIXME: It would be better to pass in longs here, however looks
- * like Android gcc has a bug and misaligns arguments in this case. I got
- * wrong values ('size' was actually 'addr' and 'addr' contained some weird garbage.
- * Since Android is a 32-bit system, i hope ints are ok for now.
  */
-jobject Java_org_aros_bootstrap_AROSBootstrap_MapMemory(JNIEnv* env, jobject this, jint addr, jint size)
+jobject Java_org_aros_bootstrap_AROSBootstrap_MapMemory(JNIEnv* env, jobject this, jlong addr, jint size)
 {
     D(kprintf("[Bootstrap] Mapping %u bytes at %p\n", size, addr));
 
-    return (*env)->NewDirectByteBuffer(env, (void *)addr, size);
+    return (*env)->NewDirectByteBuffer(env, (void *)(uintptr_t)addr, size);
 }
 
 /*
  * Retrieve a string at a given memory address as array of bytes.
- * FIXME: See above why srcAddr is jint.
  */
 
-jbyteArray Java_org_aros_bootstrap_AROSBootstrap_GetString(JNIEnv* env, jobject this, jint addr)
+jbyteArray Java_org_aros_bootstrap_AROSBootstrap_GetString(JNIEnv* env, jobject this, jlong addr)
 {
-    jsize size = strlen((void *)addr);
+    jsize size = strlen((void *)(uintptr_t)addr);
     jbyteArray ret = (*env)->NewByteArray(env, size);
 
-    (*env)->SetByteArrayRegion(env, ret, 0, size - 1, (const jbyte *)addr);
+    (*env)->SetByteArrayRegion(env, ret, 0, size, (const jbyte *)(uintptr_t)addr);
 
     return ret;
 }
 
 /*
  * Copy a given region from AROS displayable bitmap to Java bitmap object.
- * FIXME: See above why srcAddr is jint.
  */
-jint Java_org_aros_bootstrap_AROSBootstrap_GetBitmap(JNIEnv* env, jobject this, jobject bitmap, jint srcAddr,
+jint Java_org_aros_bootstrap_AROSBootstrap_GetBitmap(JNIEnv* env, jobject this, jobject bitmap, jlong srcAddr,
                                                      jint x, jint y, jint width, jint height, jint bytesPerLine)
 {
-    void *src = (void *)srcAddr;
+    void *src = (void *)(uintptr_t)srcAddr;
     void *dest;
     AndroidBitmapInfo bmdata;
     int yc;
@@ -140,8 +136,24 @@ jint Java_org_aros_bootstrap_AROSBootstrap_GetBitmap(JNIEnv* env, jobject this, 
     return bm_Unlock(env, bitmap);
 }
 
+/*
+ * Get JNI environment of the current thread.
+ * Native threads are attached to the VM. They must detach before exiting.
+ */
+JNIEnv *GetJavaEnv(void)
+{
+    JNIEnv *env = NULL;
+
+    if ((*Java_VM)->GetEnv(Java_VM, (void **)&env, JNI_VERSION_1_4) != JNI_OK)
+        (*Java_VM)->AttachCurrentThread(Java_VM, &env, NULL);
+
+    return env;
+}
+
 jint JNI_OnLoad(JavaVM *vm, void *reserved)
 {
+    Java_VM = vm;
+
     libjnigraphics = dlopen("libjnigraphics.so", RTLD_NOW);
     D(kprintf("[Bootstrap] libjnigraphics.so handle: %p\n"));
 

@@ -1,13 +1,21 @@
 package org.aros.bootstrap;
 
+import java.io.BufferedInputStream;
+import java.io.File;
 import java.io.FileDescriptor;
+import java.io.FileInputStream;
+import java.io.FileOutputStream;
+import java.io.IOException;
+import java.io.InputStream;
+import java.io.OutputStream;
 import java.nio.ByteBuffer;
+import java.util.zip.ZipEntry;
+import java.util.zip.ZipInputStream;
 
 import android.app.Application;
 import android.content.Intent;
 import android.content.res.Configuration;
 import android.graphics.Bitmap;
-import android.os.Environment;
 import android.os.Handler;
 import android.util.Log;
 
@@ -18,7 +26,7 @@ final class BitmapData
 	int	Width;
 	int	Height;
 	int BytesPerRow;
-	int Address;
+	long Address;
 	ByteBuffer Buffer;
 }
 
@@ -29,6 +37,10 @@ public class AROSBootstrap extends Application
 	public int TitlebarSize;
 	public int Orientation;
 	public BitmapData Bitmap;
+	// One AROS pixel takes this number of screen pixels in both directions
+	public int Scale = 1;
+	// Displayed while there is no AROS screen
+	public String StatusText;
 	public AROSActivity ui;
 	private DisplayServer Server;
 	public Boolean started = false;
@@ -69,14 +81,128 @@ public class AROSBootstrap extends Application
 	{
 		Log.d("AROS", "Memory panic");
 
-		Server.ReplyCommand(cmd_Flush);
+		if (Server != null)
+			Server.ReplyCommand(cmd_Flush);
+	}
+
+	// Identifies AROS files packed into this version of the application
+	private String InstalledVersion() throws Exception
+	{
+		return Long.toString(getPackageManager().getPackageInfo(getPackageName(), 0).lastUpdateTime);
+	}
+
+	private static String ReadVersion(File f)
+	{
+		try (FileInputStream in = new FileInputStream(f))
+		{
+			byte[] data = new byte[64];
+			int len = in.read(data);
+
+			return (len > 0) ? new String(data, 0, len) : "";
+		}
+		catch (IOException e)
+		{
+			return "";
+		}
+	}
+
+	// Unpack AROS files from the application. Files added by the user are left alone.
+	private void Unpack(File root) throws IOException
+	{
+		String base = root.getCanonicalPath() + File.separator;
+		byte[] data = new byte[65536];
+
+		try (ZipInputStream zip = new ZipInputStream(new BufferedInputStream(getAssets().open("AROS.zip"), 65536)))
+		{
+			ZipEntry e;
+
+			while ((e = zip.getNextEntry()) != null)
+			{
+				File f = new File(root, e.getName());
+
+				if (!(f.getCanonicalPath() + File.separator).startsWith(base))
+					throw new IOException("Bad file name in the archive: " + e.getName());
+
+				if (e.isDirectory())
+				{
+					f.mkdirs();
+					continue;
+				}
+
+				f.getParentFile().mkdirs();
+				try (OutputStream out = new FileOutputStream(f))
+				{
+					int len;
+
+					while ((len = zip.read(data)) > 0)
+						out.write(data, 0, len);
+				}
+			}
+		}
+	}
+
+	private void SetStatus(String text)
+	{
+		StatusText = text;
+		if (ui != null)
+			ui.Show(0, null);
 	}
 
 	public void ColdBoot()
 	{
-	    // Get external storage path 
-	    String arosdir = Environment.getExternalStorageDirectory().getAbsolutePath() + "/AROS";
+		// Applications can't use the root of shared storage any more, and AROS needs
+		// a normal filesystem anyway. So use our private directory.
+		final File root    = new File(getFilesDir(), "AROS");
+		final File stamp   = new File(getFilesDir(), "AROS.version");
 
+		// Prevents second start while we are unpacking
+		started = true;
+
+		new Thread()
+		{
+			public void run()
+			{
+				String error = null;
+
+				try
+				{
+					String version = InstalledVersion();
+
+					if (!version.equals(ReadVersion(stamp)))
+					{
+						Log.d("AROS", "Unpacking AROS to " + root);
+						handler.post(new Runnable() { public void run() { SetStatus(getString(R.string.unpacking)); } });
+						Unpack(root);
+						try (FileOutputStream out = new FileOutputStream(stamp))
+						{
+							out.write(version.getBytes());
+						}
+					}
+				}
+				catch (Exception e)
+				{
+					Log.e("AROS", "Failed to unpack AROS", e);
+					error = "Failed to unpack AROS: " + e;
+				}
+
+				final String err = error;
+				handler.post(new Runnable()
+				{
+					public void run()
+					{
+						SetStatus(null);
+						if (err != null)
+							DisplayError(err);
+						else
+							LoadAndBoot(root.getAbsolutePath());
+					}
+				});
+			}
+		}.start();
+	}
+
+	private void LoadAndBoot(String arosdir)
+	{
 	    Log.d("AROS", "Loading AROS, root path: " + arosdir);
 
 	    int rc = Load(arosdir);
@@ -112,9 +238,21 @@ public class AROSBootstrap extends Application
 			ui.Show(0, null);
 	}
 
-    public void DisplayError(String text)
+    // This can be called from any thread
+    public void DisplayError(final String text)
     {
-    	ui.DisplayError(text);
+    	Log.e("AROS", text);
+
+    	handler.post(new Runnable()
+    	{
+    		public void run()
+    		{
+    			if (ui != null)
+    				ui.DisplayError(text);
+    			else
+    				System.exit(20);
+    		}
+    	});
     }
 
     public void HandleExit(int code)
@@ -166,6 +304,17 @@ public class AROSBootstrap extends Application
     	}
     }
 
+	// An address is always the last parameter. 64-bit AROS sends it as two words, lower one first.
+	private static long GetAddress(int[] params, int idx)
+	{
+		long addr = params[idx] & 0xFFFFFFFFL;
+
+		if (params.length > idx + 1)
+			addr |= (long)params[idx + 1] << 32;
+
+		return addr;
+	}
+
 	private void DoCommand(int cmd, int[] params)
 	{
 		Class<?> ActivityClass;
@@ -181,7 +330,7 @@ public class AROSBootstrap extends Application
 		case cmd_Show:
 			Log.d("AROS", "cmd_Show(" + params[0] + ", " + params[6] + ", " + params[7] + ")");
 
-			if (params[7] == 0)
+			if (GetAddress(params, 7) == 0)
 			{
 				// Drop the displayed bitmap (if any)
 				Bitmap = null;
@@ -196,7 +345,7 @@ public class AROSBootstrap extends Application
 				Bitmap.Width	   = params[3];
 				Bitmap.Height	   = params[4];
 				Bitmap.BytesPerRow = params[5];
-				Bitmap.Address     = params[7];
+				Bitmap.Address     = GetAddress(params, 7);
 
 				if (!HaveNativeGraphics())
 					Bitmap.Buffer = MapMemory(Bitmap.Address, Bitmap.BytesPerRow * Bitmap.Height);
@@ -255,7 +404,7 @@ public class AROSBootstrap extends Application
 			break;
 
 		case cmd_Update:
-			if (ui != null)
+			if ((ui != null) && (Bitmap != null))
 			{
 				BitmapView view = ui.GetBitmap(params[0]);
 
@@ -267,10 +416,12 @@ public class AROSBootstrap extends Application
 		case cmd_Alert:
 			Log.d("AROS", "Alert code " + params[0]);
 
-			byte[] textBuf = GetString(params[1]);
+			byte[] textBuf = GetString(GetAddress(params, 1));
 			String text = new String(textBuf);
 
-			ui.DisplayAlert(params[0], text);
+			Log.d("AROS", text);
+			if (ui != null)
+				ui.DisplayAlert(params[0], text);
 			break;
 
 		case cmd_Hello:
@@ -292,16 +443,22 @@ public class AROSBootstrap extends Application
 
 	public void ReportMouse(int x, int y, int action)
 	{
+		if (Server == null)
+			return;
 		Server.ReplyCommand(cmd_Mouse, x, y, action);
 	}
 
 	public void ReportTouch(int x, int y, int action)
 	{
+		if (Server == null)
+			return;
 		Server.ReplyCommand(cmd_Touch, x, y, action);
 	}
 
 	public void ReportKey(int code, int flags)
 	{
+		if (Server == null)
+			return;
 		Server.ReplyCommand(cmd_Key, code, flags);
 	}
 
@@ -366,8 +523,8 @@ public class AROSBootstrap extends Application
     private native int Load(String dir);
     private native int Kick(FileDescriptor rfd, FileDescriptor wfd);
     private native int Kill(int signal);
-    private native ByteBuffer MapMemory(int addr, int size);
-    private native byte[] GetString(int addr);
-    private native int GetBitmap(Bitmap obj, int addr, int x, int y, int width, int height, int bytesPerLine);
+    private native ByteBuffer MapMemory(long addr, int size);
+    private native byte[] GetString(long addr);
+    private native int GetBitmap(Bitmap obj, long addr, int x, int y, int width, int height, int bytesPerLine);
     private native boolean HaveNativeGraphics();
 }

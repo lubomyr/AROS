@@ -4,7 +4,10 @@ include $(SRCDIR)/config/aros.cfg
 FILES         := main filesystem kputc kickstart runtime ui
 USER_INCLUDES := -I$(SRCDIR)/arch/all-unix/bootstrap \
 		 -I$(SRCDIR)/arch/all-hosted/bootstrap \
-		 -I$(GENINCDIR) -isystem $(SRCDIR)/bootstrap/include
+		 -isystem $(SRCDIR)/bootstrap/include \
+		 -idirafter $(GENINCDIR)
+
+# AROS has own <pthread.h>, that's why its headers are searched last
 
 %build_archspecific \
 	mainmmake=kernel-bootstrap-hosted maindir=arch/all-hosted/bootstrap arch=linux-android \

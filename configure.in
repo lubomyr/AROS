@@ -343,7 +343,7 @@ case "$host_os" in
         aros_host_arch="linux"
         aros_host_cflags="$aros_host_cflags $aros_host_cc_pipe"
 
-        if test "$aros_target_variant" = "android"; then
+        if test "$enable_target_variant" = "android"; then
             android_build_os="linux-x86"
             android_tool="android"
             default_android_sdk="/opt/android-sdk-linux_x86"
@@ -426,7 +426,7 @@ re-running configure])])
         if [[ -z ${SED+x} ]]; then
             SED="gsed";
         fi
-        if test "$aros_target_variant" = "android"; then
+        if test "$enable_target_variant" = "android"; then
             android_build_os="darwin-x86"
             android_tool="android"
             default_android_sdk="/android-sdk-mac_x86"
@@ -571,7 +571,7 @@ re-running configure])])
         aros_host_arch="cygwin"
         aros_host_cflags="$aros_host_cflags $aros_host_cc_pipe"
         host_cc_elf=no
-        if test "$aros_target_variant" = "android"; then
+        if test "$enable_target_variant" = "android"; then
             android_build_os="windows"
             android_tool="android.bat"
             default_android_sdk="/cygdrive/c/android-sdk-windows-1.6_r1"
@@ -592,7 +592,7 @@ re-running configure])])
         aros_host_arch="mingw32"
         aros_host_cflags="$aros_host_cflags $aros_host_cc_pipe"
         host_cc_elf=no
-        if test "$aros_target_variant" = "android"; then
+        if test "$enable_target_variant" = "android"; then
             android_build_os="windows"
             android_tool="android.bat"
             default_android_sdk="/c/android-sdk-windows-1.6_r1"
@@ -1262,16 +1262,41 @@ ios)
     ;;
 
 "android")
+    dnl 64-bit Android needs a current SDK and NDK. They have neither GCC nor
+    dnl the "android" tool, and the application isn't built by Ant any more.
+    android_modern="no"
+    default_android_ndk="none"
+    default_sdk_version="12"
+    default_ndk_version="9"
+    default_apk_version="release"
+    case "$target_cpu" in
+        *aarch64*)
+            android_modern="yes"
+            default_sdk_version="35"
+            default_ndk_version="29"
+            default_apk_version="debug"
+            if test "$ANDROID_HOME" != ""; then
+                default_android_sdk="$ANDROID_HOME"
+            fi
+            ;;
+    esac
+
     AC_MSG_CHECKING([Android SDK path])
     AC_ARG_WITH(sdk,AS_HELP_STRING([--with-sdk=PATH],[Specify Android SDK path (default=$default_android_sdk).]),aros_android_sdk="$withval",aros_android_sdk=$default_android_sdk)
     AC_MSG_RESULT($aros_android_sdk)
 
     AC_MSG_CHECKING([Android NDK path])
-    AC_ARG_WITH(ndk,AS_HELP_STRING([--with-ndk=PATH],[Specify Android NDK path (default=none).]),aros_android_ndk="$withval",aros_android_ndk="none")
+    if test "$android_modern" = "yes"; then
+        dnl Use the newest NDK installed in the SDK
+        for d in `ls -d $aros_android_sdk/ndk/@<:@0-9@:>@* 2>/dev/null | sort -V`; do
+            default_android_ndk="$d"
+        done
+    fi
+    AC_ARG_WITH(ndk,AS_HELP_STRING([--with-ndk=PATH],[Specify Android NDK path (default=none, newest one in the SDK for 64-bit CPUs).]),aros_android_ndk="$withval",aros_android_ndk="$default_android_ndk")
     AC_MSG_RESULT($aros_android_ndk)
 
     AC_MSG_CHECKING([what Android SDK version to use])
-    AC_ARG_WITH(sdk-version,AS_HELP_STRING([--with-sdk-version=LEVEL],[Use Android SDK for API LEVEL (default=12).]),aros_sdk_version="$withval",aros_sdk_version="12")
+    AC_ARG_WITH(sdk-version,AS_HELP_STRING([--with-sdk-version=LEVEL],[Use Android SDK for API LEVEL (default=12, 35 for 64-bit CPUs).]),aros_sdk_version="$withval",aros_sdk_version="$default_sdk_version")
     AC_MSG_RESULT($aros_sdk_version)
 
     aros_android_level=android-$aros_sdk_version
@@ -1283,23 +1308,44 @@ ios)
         AC_MSG_ERROR([Android platform $aros_android_level is not installed])
     fi
 
-    export PATH="$aros_android_sdk/tools:$PATH"
-    AC_PATH_PROG(android_tool, $android_tool)
-    AROS_REQUIRED(android,$android_tool)
+    if test "$android_modern" = "yes"; then
+        AC_MSG_CHECKING([Android SDK build tools])
+        android_build_tools=""
+        for d in `ls -d $aros_android_sdk/build-tools/* 2>/dev/null | sort -V`; do
+            if test -x $d/aapt2 -a -x $d/d8 -a -x $d/apksigner; then
+                android_build_tools="$d"
+            fi
+        done
+        AC_MSG_RESULT($android_build_tools)
+        AROS_REQUIRED(build-tools,$android_build_tools)
+
+        AC_PATH_PROG(javac, javac)
+        if test "$javac" = ""; then
+            AC_MSG_WARN([Java compiler is missing, Java bootstrap can't be built])
+        fi
+        AC_PATH_PROG(zip, zip)
+        AROS_REQUIRED(zip,$zip)
+    else
+        export PATH="$aros_android_sdk/tools:$PATH"
+        AC_PATH_PROG(android_tool, $android_tool)
+        AROS_REQUIRED(android,$android_tool)
+    fi
 
     if test "$aros_android_ndk" != "none"; then
         AC_MSG_CHECKING([what Android NDK version to use])
-        AC_ARG_WITH(ndk-version,AS_HELP_STRING([--with-ndk-version=LEVEL],[Use Android NDK for API LEVEL (default=9).]),aros_ndk_version="$withval",aros_ndk_version="9")
+        AC_ARG_WITH(ndk-version,AS_HELP_STRING([--with-ndk-version=LEVEL],[Use Android NDK for API LEVEL (default=9, 29 for 64-bit CPUs).]),aros_ndk_version="$withval",aros_ndk_version="$default_ndk_version")
         AC_MSG_RESULT($aros_ndk_version)
     fi
 
-    AC_PATH_PROG(ant, ant)
-    if test "$ant" = ""; then
-        AC_MSG_WARN([Apache Ant is missing, Java bootstrap can't be built automatically])
+    if test "$android_modern" != "yes"; then
+        AC_PATH_PROG(ant, ant)
+        if test "$ant" = ""; then
+            AC_MSG_WARN([Apache Ant is missing, Java bootstrap can't be built automatically])
+        fi
     fi
 
     AC_MSG_CHECKING([Build debug or release apk])
-    AC_ARG_WITH(apk-version,AS_HELP_STRING([--with-apk-version=(release|debug)],[Which version of AROSBootstrap.apk to compile. Release version needs key for signing, debug version will only run in emulator. (default=release)]),aros_android_antapk=$withval,aros_android_antapk=release)
+    AC_ARG_WITH(apk-version,AS_HELP_STRING([--with-apk-version=(release|debug)],[Which version of AROSBootstrap.apk to compile. Release version needs key for signing, debug version will only run in emulator. (default=release, debug for 64-bit CPUs)]),aros_android_antapk=$withval,aros_android_antapk=$default_apk_version)
     if test $aros_android_antapk != release -a $aros_android_antapk != debug; then
         AC_MSG_ERROR([apk-version has to be release or debug])
     fi
@@ -1307,6 +1353,9 @@ ios)
 
     target_extra_cfg+="$export_newline""# Android$export_newline""AROS_ANDROID_ANTAPK           := $aros_android_antapk$export_newline"
     host_extra_cfg+="$export_newline""# Android-specific$export_newline""ANDROID                       := $android_tool$export_newline""ANT		                      := $ant$export_newline"
+    if test "$android_modern" = "yes"; then
+        host_extra_cfg+="ANDROID_BUILD_TOOLS           := $android_build_tools$export_newline""ANDROID_JAR                   := $aros_android_sdk/platforms/$aros_android_level/android.jar$export_newline""ANDROID_MIN_SDK               := $aros_ndk_version$export_newline""ANDROID_TARGET_SDK            := $aros_sdk_version$export_newline""JAVAC                         := $javac$export_newline""ZIP                           := $zip$export_newline"
+    fi
     aros_target_options+="$export_newline""# Enable Android Gfx Driver$export_newline""OPT_HOST_ANDROIDGFX           := yes$export_newline"
 
     dnl MSYS bash can't run .bat files directly, then need to be started via cmd.exe
@@ -1545,14 +1594,15 @@ case "$target_os" in
                 target_cpu="aarch64"
                 aros_object_format="aarch64elf_aros"
                 aros_flavour="emulation"
-                aros_target_mkdep="$aros_target_mkdep -D__GNUC__ -Darm -D__linux__"
+                aros_target_mkdep="$aros_target_mkdep -D__GNUC__ -Daarch64 -D__linux__"
                 gcc_target_cpu="aarch64"
+                aros_isa_flags="$""(ISA_AARCH64_FLAGS)"
                 aros_config_cflags="$aros_config_cflags $""(CFLAGS_NO_STRICT_ALIASING) $""(CFLAGS_NO_OMIT_FP)"
                 aros_config_cxxflags="$aros_config_cxxflags $""(CFLAGS_NO_STRICT_ALIASING) $""(CFLAGS_NO_OMIT_FP)"
                 aros_config_aflags="$aros_config_aflags $""(CFLAGS_NO_STRICT_ALIASING)"
-                aros_c_libs="$aros_c_libs -laeabi"
-                gcc_default_float_abi="hard"
-                kernel_tool_prefix="aarch64-linux-gnueabihf-"
+                aros_nominal_depth=8
+                android_ndk_arch="arm64"
+                kernel_tool_prefix="aarch64-linux-gnu-"
                 llvm_target_cpu="AArch64"
                 ;;
             *armhf*)
@@ -1614,7 +1664,38 @@ case "$target_os" in
 
                 aros_nominal_width=320
                 aros_nominal_height=480
-                if test "$aros_android_ndk" = "none"; then
+                if test "$android_modern" = "yes"; then
+                    if test "$aros_android_ndk" = "none"; then
+                        AC_MSG_ERROR([Android NDK is needed, use --with-ndk to specify its path])
+                    fi
+                    android_ndk_bin=""
+                    for d in $aros_android_ndk/toolchains/llvm/prebuilt/*/bin; do
+                        if test -x $d/$target_cpu-linux-android$aros_ndk_version-clang; then
+                            android_ndk_bin="$d"
+                        fi
+                    done
+                    if test "$android_ndk_bin" = ""; then
+                        AC_MSG_ERROR([No compiler for $target_cpu and API level $aros_ndk_version in Android NDK $aros_android_ndk])
+                    fi
+
+                    aros_kernel_cc="$android_ndk_bin/$target_cpu-linux-android$aros_ndk_version-clang"
+                    aros_kernel_cxx="$aros_kernel_cc++"
+                    aros_kernel_cpp="$aros_kernel_cc"
+                    aros_kernel_ld="$android_ndk_bin/ld.lld"
+                    aros_kernel_as="$aros_kernel_cc"
+                    for t in ar ranlib nm strip objcopy objdump; do
+                        eval "aros_kernel_$t=$android_ndk_bin/llvm-$t"
+                    done
+                    aros_kernel_cflags="-fPIC"
+                    aros_kernel_ldflags=""
+
+                    android_sysinc="$android_ndk_bin/../sysroot/usr/include"
+                    aros_kernel_includes="-isystem $android_sysinc/$target_cpu-linux-android -isystem $android_sysinc -D__ANDROID__ -D__ANDROID_API__=$aros_ndk_version"
+
+                    dnl x18 is reserved by Android's ABI, system libraries keep shadow
+                    dnl call stack pointer there.
+                    aros_isa_flags="$aros_isa_flags -ffixed-x18"
+                elif test "$aros_android_ndk" = "none"; then
                     dnl Use standalone toolchain, don't adjust paths
                     aros_kernel_cflags="-mandroid"
                     aros_kernel_ldflags="-mandroid"
@@ -1631,9 +1712,13 @@ case "$target_os" in
                     aros_kernel_includes="-isystem $aros_android_ndk/usr/include"
                 fi
                 need_x11=no
+                need_alsa=no
+                need_sdl=no
                 # Disable implicit PIC mode
                 aros_config_cflags="$aros_config_cflags -fno-pic"
-                kernel_tool_prefix="$android_tool_prefix-"
+                if test "$android_modern" != "yes"; then
+                    kernel_tool_prefix="$android_tool_prefix-"
+                fi
             ;;
         esac
     ;;
@@ -2763,6 +2848,16 @@ else
     fi
 fi
 AC_MSG_RESULT($AROS_CROSSTOOLSDIR)
+
+if test "$aros_target_variant" = "android" -a "$android_modern" = "yes"; then
+    dnl Host side of AROS modules is compiled by AROS compiler. It uses its
+    dnl own standard headers, but the compiler doesn't have to exist yet.
+    dnl arch/all-android/include makes headers of the NDK work with GCC.
+    aros_kernel_cc_includes="$""(SRCDIR)/arch/all-android/include"
+    if test "$aros_toolchain" = "gnu"; then
+        aros_kernel_cc_includes="$aros_kernel_cc_includes -isystem $""(shell $aros_toolchain_dir/$target_cpu-aros-gcc -print-file-name=include 2>/dev/null)"
+    fi
+fi
 
 #-----------------------------------------------------------------------------
 if test "$aros_toolchain" = "gnu" ; then
@@ -4022,7 +4117,7 @@ if test "x-$aros_flavour" = "x-emulation" -o "x-$aros_flavour" = "x-emulcompat" 
     AC_ARG_ENABLE([alsa],
       [AS_HELP_STRING([--enable-alsa], [Enable ALSA support @<:@default=yes@:>@])],
       [enable_alsa="$enableval"],
-      [enable_alsa=yes])
+      [enable_alsa="${need_alsa:-yes}"])
 
     AS_IF([test "x$enable_alsa" = "xyes"], [
       PKG_CHECK_MODULES([ALSA], [alsa >= 1.0.0],
@@ -4187,7 +4282,7 @@ if test "x-$aros_flavour" = "x-emulation" -o "x-$aros_flavour" = "x-emulcompat" 
     dnl sdl hidd
     AC_ARG_ENABLE(sdl_hidd, AS_HELP_STRING([--enable-sdl-hidd],[build SDL hidd for hosted (default=auto)]),
                                            sdl_hidd="$enableval",
-                                           sdl_hidd="auto")
+                                           sdl_hidd="${need_sdl:-auto}")
     case "x-$sdl_hidd" in
         x-yes|x-no|x-auto)                 ;;
         *)                 sdl_hidd="auto" ;;
@@ -4982,7 +5077,7 @@ if test -n "$PKG_CONFIG"; then
 fi
 
 # Android support
-if test "$aros_target_variant" == "android"; then
+if test "$aros_target_variant" = "android"; then
     AC_CONFIG_FILES(${aros_gendir}/arch/all-android/bootstrap/app/default.properties:arch/all-android/bootstrap/app/default.properties.in)
 fi
 

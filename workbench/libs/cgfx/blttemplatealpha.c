@@ -17,7 +17,7 @@ struct render_data
     UBYTE invertalpha;
 };
 
-static ULONG RenderHook(struct render_data *data, LONG srcx, LONG srcy,
+static ULONG RenderHook(struct render_data *data, WORD srcx, WORD srcy,
     OOP_Object *dstbm_obj, OOP_Object *dst_gc, struct Rectangle *rect,
     struct GfxBase *GfxBase);
 
@@ -103,7 +103,7 @@ static ULONG RenderHook(struct render_data *data, LONG srcx, LONG srcy,
     AROS_LIBFUNC_EXIT
 } /* BltTemplateAlpha */
 
-static ULONG RenderHook(struct render_data *data, LONG srcx, LONG srcy,
+static ULONG RenderHook(struct render_data *data, WORD srcx, WORD srcy,
     OOP_Object *dstbm_obj, OOP_Object *dst_gc, struct Rectangle *rect,
     struct GfxBase *GfxBase)
 {

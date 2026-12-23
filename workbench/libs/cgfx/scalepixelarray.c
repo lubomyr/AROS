@@ -22,7 +22,7 @@ struct dest_box
     UWORD x, y, w, h;
 };
 
-static ULONG RenderHook(struct render_data *data, LONG srcx, LONG srcy,
+static ULONG RenderHook(struct render_data *data, WORD srcx, WORD srcy,
     OOP_Object *dstbm_obj, OOP_Object *dst_gc, struct Rectangle *rect,
     struct GfxBase *GfxBase);
 
@@ -218,7 +218,7 @@ LONG internal_ScalePixelArray(APTR srcRect, UWORD SrcW, UWORD SrcH,
     return result;
 } /* ScalePixelArray */
 
-static ULONG RenderHook(struct render_data *data, LONG srcx, LONG srcy,
+static ULONG RenderHook(struct render_data *data, WORD srcx, WORD srcy,
     OOP_Object *dstbm_obj, OOP_Object *dst_gc, struct Rectangle *rect,
     struct GfxBase *GfxBase)
 {

@@ -21,6 +21,7 @@
 #include <aros/symbolsets.h>
 #include <graphics/gfxbase.h>
 #include <graphics/driver.h>
+#include <hidd/hidd.h>
 #include <hidd/keyboard.h>
 #include <hidd/mouse.h>
 #include <proto/exec.h>
@@ -28,6 +29,10 @@
 #include <proto/oop.h>
 
 #include LC_LIBDEFS_FILE
+
+/* There's no class here, get attribute bases directly from the library */
+#undef XSD
+#define XSD(cl) (&LIBBASE->xsd)
 
 static int agfx_Startup(LIBBASETYPEPTR LIBBASE)
 {
@@ -66,12 +71,12 @@ static int agfx_Startup(LIBBASETYPEPTR LIBBASE)
         ms = OOP_NewObject(NULL, CLID_Hidd_Mouse, NULL);
         if (ms)
         {
-            kbdriver = HIDD_Kbd_AddHardwareDriver(kbd, LIBBASE->xsd.kbdclass, kbd_tags);
+            kbdriver = HW_AddDriver(kbd, LIBBASE->xsd.kbdclass, kbd_tags);
             if (kbdriver)
             {
-                msdriver = HIDD_Mouse_AddHardwareDriver(ms, LIBBASE->xsd.mouseclass, mouse_tags);
+                msdriver = HW_AddDriver(ms, LIBBASE->xsd.mouseclass, mouse_tags);
                 if (!msdriver)
-                    HIDD_Kbd_RemHardwareDriver(kbd, kbdriver);
+                    HW_RemoveDriver(kbd, kbdriver);
             }
             OOP_DisposeObject(ms);
         }

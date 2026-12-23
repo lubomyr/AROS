@@ -17,6 +17,7 @@
 #include <graphics/displayinfo.h>
 #include <hidd/hidd.h>
 #include <hidd/gfx.h>
+#include <hidd/input.h>
 #include <hidd/keyboard.h>
 #include <hidd/mouse.h>
 #include <hidd/unixio.h>
@@ -135,7 +136,7 @@ OOP_Object *AGFXCl__Root__New(OOP_Class *cl, OOP_Object *o, struct pRoot_New *ms
         D(bug("AGFX::New(): Got object from super\n"));
 
         data->width  = query.width;
-        data->height = query.height;
+        data->height = query.height - query.titlebar;
 
         {
             struct TagItem displaytags[] =
@@ -249,6 +250,29 @@ VOID AGFXDisplay__Root__Get(OOP_Class *cl, OOP_Object *o, struct pRoot_Get *msg)
 
 /****************************************************************************************/
 
+VOID AGFXDisplay__Hidd_Display__NominalDimensions(OOP_Class *cl, OOP_Object *o,
+    struct pHidd_Display_NominalDimensions *msg)
+{
+    OOP_Object *gfxhidd;
+    struct gfx_data *data;
+
+    /*
+     * Report what the device has in its current orientation. The system has no other way
+     * to tell which of our two modes should be the default one.
+     */
+    OOP_GetAttr(o, aHidd_Display_GfxHidd, (IPTR *)&gfxhidd);
+    data = OOP_INST_DATA(XSD(cl)->gfxclass, gfxhidd);
+
+    if (msg->width)
+        *(msg->width) = data->width;
+    if (msg->height)
+        *(msg->height) = data->height;
+    if (msg->depth)
+        *(msg->depth) = 24;     /* AROS_NOMINAL_DEPTH would select an emulated palette mode */
+}
+
+/****************************************************************************************/
+
 OOP_Object *AGFXDisplay__Hidd_Display__Show(OOP_Class *cl, OOP_Object *o, struct pHidd_Display_Show *msg)
 {
     OOP_Object *gfxhidd;
@@ -270,10 +294,10 @@ OOP_Object *AGFXDisplay__Hidd_Display__Show(OOP_Class *cl, OOP_Object *o, struct
         struct ShowRequest show;
 
         show.req.cmd     = cmd_Show;
-        show.req.len     = 8;
+        show.req.len     = SHOW_REQUEST_LEN;
         show.displayid   = 0;
         show.orientation = ACONFIGURATION_ORIENTATION_ANY;      /* Do not change the orientation */
-        show.addr        = 0;
+        SET_SHOW_ADDR(&show, 0);
 
         DoRequest(&show.req, XSD(cl));
     }
@@ -334,6 +358,7 @@ static const STRPTR interfaces[] =
     IID_Hidd_Kbd,
     IID_Hidd_Mouse,
     IID_Hidd,
+    IID_Hidd_Input,
     NULL
 };
 

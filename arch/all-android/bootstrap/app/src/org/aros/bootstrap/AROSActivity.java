@@ -7,13 +7,20 @@ import android.content.Context;
 import android.content.DialogInterface;
 import android.graphics.Bitmap;
 import android.graphics.Canvas;
+import android.graphics.Paint;
+import android.graphics.Point;
 import android.os.Bundle;
+import android.text.InputType;
 import android.util.Log;
 import android.view.Display;
 import android.view.KeyEvent;
 import android.view.MotionEvent;
 import android.view.View;
 import android.view.WindowManager;
+import android.view.inputmethod.BaseInputConnection;
+import android.view.inputmethod.EditorInfo;
+import android.view.inputmethod.InputConnection;
+import android.view.inputmethod.InputMethodManager;
 import android.widget.RelativeLayout;
 
 import java.lang.String;
@@ -40,9 +47,27 @@ public class AROSActivity extends Activity
     	rootView = new DisplayView(this, app);
     	super.onCreate(savedInstanceState);
         setContentView(rootView);
+        HideSystemBars();
 
     	// Notify application object about our creation
     	app.ui = this;
+    }
+
+    // AROS owns the whole screen. The bars temporarily appear after a swipe from the edge.
+    private void HideSystemBars()
+    {
+    	rootView.setSystemUiVisibility(View.SYSTEM_UI_FLAG_LAYOUT_STABLE |
+    			View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN | View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION |
+    			View.SYSTEM_UI_FLAG_FULLSCREEN | View.SYSTEM_UI_FLAG_HIDE_NAVIGATION |
+    			View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY);
+    }
+
+    @Override
+    public void onWindowFocusChanged(boolean hasFocus)
+    {
+    	super.onWindowFocusChanged(hasFocus);
+    	if (hasFocus)
+    		HideSystemBars();
     }
 
     @Override
@@ -65,14 +90,14 @@ public class AROSActivity extends Activity
     public void DisplayError(String text)
     {
     	errStr = text;
-    	showDialog(ID_ERROR_DIALOG);
+    	ShowDialog(ID_ERROR_DIALOG);
     }
 
     public void DisplayAlert(int code, String text)
     {
     	alertCode = code;
     	errStr = text;
-    	showDialog(ID_ALERT_DIALOG);
+    	ShowDialog(ID_ALERT_DIALOG);
     }
   
     public void Show(int id, BitmapData data)
@@ -85,7 +110,14 @@ public class AROSActivity extends Activity
     	return rootView.GetBitmap(id);
     }
 
-    public Dialog onCreateDialog(int id)
+    // The dialog is built every time, because its text changes
+    private void ShowDialog(int id)
+    {
+    	if (!isFinishing())
+    		BuildDialog(id).show();
+    }
+
+    private Dialog BuildDialog(int id)
     {
 		AlertDialog.Builder b = new AlertDialog.Builder(this);
 		DialogInterface.OnClickListener okEvent;
@@ -206,17 +238,22 @@ class DisplayView extends RelativeLayout
 			// These three constants allow AROS to determine screen size in both portrait
 			// and landscape variants. This allows us to represent two orientations as two different
 			// screenmodes
-			WindowManager wm = (WindowManager)main.getSystemService(Context.WINDOW_SERVICE);
+			WindowManager wm = (WindowManager)getContext().getSystemService(Context.WINDOW_SERVICE);
 			Display d = wm.getDefaultDisplay(); 
-			int displayWidth  = d.getWidth();
-			int displayHeight = d.getHeight();
+			Point size = new Point();
+
+			d.getRealSize(size);
+
+			// AROS has no notion of high density displays, so enlarge its pixels.
+			// Its interface needs approximately 500 pixels in the smaller direction.
+			main.Scale = Math.max(1, Math.min(size.x, size.y) / 500);
+
+			int displayWidth  = size.x / main.Scale;
+			int displayHeight = size.y / main.Scale;
 			int o = getResources().getConfiguration().orientation;
 
-			// Calculate titlebar size.
-			// This assumes that there are no other system's own elements on the screen except titlebar.
-			// Currently this always seems to be true.
-			// The second assumption is that titlebar has the same height in both orientations.
-			main.TitlebarSize  = displayHeight - h;
+			// System bars are hidden
+			main.TitlebarSize  = 0;
 			main.DisplayWidth  = displayWidth;
 			main.DisplayHeight = displayHeight;
 			main.Orientation   = o;
@@ -249,9 +286,9 @@ class DisplayView extends RelativeLayout
 	@Override
 	public boolean onTouchEvent(MotionEvent e)
 	{
-		int x = (int)e.getX();
-		int y = (int)e.getY();
-		int action = e.getAction();
+		int x = (int)e.getX() / main.Scale;
+		int y = (int)e.getY() / main.Scale;
+		int action = e.getActionMasked();
 
 		// This filters out small touchscreen jitter. Since we round up coordinates to
 		// integers, we can get repeating actions, since the actual coordinates will differ by
@@ -269,9 +306,54 @@ class DisplayView extends RelativeLayout
 		return true;
 	}
 
+	// Without these two methods on-screen keyboard doesn't send anything to us
+	@Override
+	public boolean onCheckIsTextEditor()
+	{
+		return true;
+	}
+
+	@Override
+	public InputConnection onCreateInputConnection(EditorInfo attrs)
+	{
+		// This type means that we want plain key events
+		attrs.inputType  = InputType.TYPE_NULL;
+		attrs.imeOptions = EditorInfo.IME_FLAG_NO_FULLSCREEN | EditorInfo.IME_FLAG_NO_EXTRACT_UI;
+
+		return new BaseInputConnection(this, false);
+	}
+
+	// Phones have no keys for these functions:
+	// Volume up   - on-screen keyboard
+	// Volume down - right mouse button
+	private boolean ReportVolumeKey(int code, boolean down, boolean repeat)
+	{
+		switch (code)
+		{
+		case KeyEvent.KEYCODE_VOLUME_UP:
+			if (down && !repeat)
+			{
+				InputMethodManager imm = (InputMethodManager)getContext().getSystemService(Context.INPUT_METHOD_SERVICE);
+
+				requestFocus();
+				imm.toggleSoftInput(InputMethodManager.SHOW_FORCED, 0);
+			}
+			return true;
+
+		case KeyEvent.KEYCODE_VOLUME_DOWN:
+			if (!repeat)
+				main.ReportKey(KeyEvent.KEYCODE_MENU, down ? 0 : IECODE_UP_PREFIX);
+			return true;
+		}
+		return false;
+	}
+
 	@Override
 	public boolean onKeyDown(int code, KeyEvent e)
 	{
+		if (ReportVolumeKey(code, true, e.getRepeatCount() != 0))
+			return true;
+
 		// Android autorepeats keys if held down. Here we suppress this.
 		if (code != LastKey)
 		{
@@ -286,6 +368,9 @@ class DisplayView extends RelativeLayout
 	@Override
 	public boolean onKeyUp(int code, KeyEvent e)
 	{
+		if (ReportVolumeKey(code, false, false))
+			return true;
+
 //		Log.v("AROS.Input", "KeyUp " + code);
 
 		if (LastKey == -1)
@@ -307,6 +392,7 @@ class BitmapView extends View
 {
 	private AROSBootstrap main;
 	private Bitmap pixbuf = null;
+	private Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
 
 	public BitmapView(Context context, AROSBootstrap app)
 	{
@@ -368,8 +454,19 @@ class BitmapView extends View
 		// a specified memory location, so we can't get around this copy.
 		// Using int[] is even worse, we also can't create a direct int[].
 		// Additionally, using int[] proved to be very slow
+		if (pixbuf == null)
+			return;
+
+		// Don't let a bad rectangle write outside of the bitmap
+		if (x < 0) { width += x; x = 0; }
+		if (y < 0) { height += y; y = 0; }
+		width  = Math.min(width, bm.Width - x);
+		height = Math.min(height, bm.Height - y);
+		if (width <= 0 || height <= 0)
+			return;
+
 		main.UpdateBitmap(pixbuf, bm, x, y, width, height);
-		invalidate(x, y, x + width, y + height);
+		invalidate();
 	}
 
 	@Override
@@ -378,10 +475,18 @@ class BitmapView extends View
 //		Log.d("AROS.UI", "onDraw( " + pixbuf +" )");
 		if (pixbuf == null)
 		{
-			c.drawColor(0);
+			c.drawColor(0xFF000000);
+			if (main.StatusText != null)
+			{
+				paint.setColor(0xFFFFFFFF);
+				paint.setTextAlign(Paint.Align.CENTER);
+				paint.setTextSize(16 * getResources().getDisplayMetrics().density);
+				c.drawText(main.StatusText, getWidth() / 2, getHeight() / 2, paint);
+			}
 		}
 		else
 		{
+			c.scale(main.Scale, main.Scale);
 			c.drawBitmap(pixbuf, 0, 0, null);
 		}
 	}

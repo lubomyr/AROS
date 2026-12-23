@@ -15,7 +15,7 @@ struct render_data
     HIDDT_Color col;
 };
 
-static ULONG RenderHook(struct render_data *data, LONG srcx, LONG srcy,
+static ULONG RenderHook(struct render_data *data, WORD srcx, WORD srcy,
     OOP_Object *dstbm_obj, OOP_Object *dst_gc, struct Rectangle *rect,
     struct GfxBase *GfxBase);
 
@@ -97,7 +97,7 @@ static ULONG RenderHook(struct render_data *data, LONG srcx, LONG srcy,
  * loses alpha when the destination is a layer surface with an alpha channel
  * of its own. The GC belongs to the RastPort, so its colour is put back.
  */
-static ULONG RenderHook(struct render_data *data, LONG srcx, LONG srcy,
+static ULONG RenderHook(struct render_data *data, WORD srcx, WORD srcy,
     OOP_Object *dstbm_obj, OOP_Object *dst_gc, struct Rectangle *rect,
     struct GfxBase *GfxBase)
 {

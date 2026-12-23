@@ -205,7 +205,8 @@ static const UWORD KeyTable[] =
 static inline void PostRawKey(struct kbd_data *data, UWORD code)
 {
     struct pHidd_Kbd_Event kEvt;
-    kEvt.kbdevt = code;
+    kEvt.flags = 0;
+    kEvt.code  = code;
     data->callback(data->callbackdata, &kEvt);
 }
 
@@ -239,7 +240,7 @@ void AKbd_ReportKey(struct kbd_data *data, struct KeyEvent *e)
         code = KeyTable[e->code];
 
         /* Ignore the key if there's no assignment */
-        if (code != -1)
+        if (code != (UWORD)-1)
             PostRawKey(data, code | e->flags);
     }
 }

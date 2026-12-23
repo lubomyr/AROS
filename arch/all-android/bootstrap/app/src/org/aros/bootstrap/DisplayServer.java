@@ -84,12 +84,26 @@ public class DisplayServer extends Thread
 
 	private int[] ReadData(int len)
 	{	
-		int res;
+		int res = 0;
 		int rawlen = len * 4;
+
+		if (rawlen > BufferSize)
+		{
+			Log.d("AROS.Server", "Bad packet length " + len);
+			return null;
+		}
 
 		try
 		{
-			res = DisplayPipe.read(rxbuf.array(), 0, rawlen);
+			// A pipe can return less data than requested
+			while (res < rawlen)
+			{
+				int n = DisplayPipe.read(rxbuf.array(), res, rawlen - res);
+
+				if (n <= 0)
+					break;
+				res += n;
+			}
 		}
 		catch (IOException e)
 		{

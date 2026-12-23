@@ -882,6 +882,8 @@ NASM
 GZIP
 ant
 android_tool
+zip
+javac
 CCACHE
 DISTCC
 LIBOBJS
@@ -1810,15 +1812,19 @@ Optional Packages:
                           Use iOS SDK version VERSION (default=4.1).
   --with-sdk=PATH         Specify Android SDK path
                           (default=$default_android_sdk).
-  --with-ndk=PATH         Specify Android NDK path (default=none).
+  --with-ndk=PATH         Specify Android NDK path (default=none, newest one
+                          in the SDK for 64-bit CPUs).
   --with-sdk-version=LEVEL
-                          Use Android SDK for API LEVEL (default=12).
+                          Use Android SDK for API LEVEL (default=12, 35 for
+                          64-bit CPUs).
   --with-ndk-version=LEVEL
-                          Use Android NDK for API LEVEL (default=9).
+                          Use Android NDK for API LEVEL (default=9, 29 for
+                          64-bit CPUs).
   --with-apk-version=(release|debug)
                           Which version of AROSBootstrap.apk to compile.
                           Release version needs key for signing, debug version
-                          will only run in emulator. (default=release)
+                          will only run in emulator. (default=release, debug
+                          for 64-bit CPUs)
   --with-kernel-toolchain-prefix=...
                           Specify crosscompile toolchain prefix for kernel
                           objects
@@ -6183,7 +6189,7 @@ printf "%s\n" "$as_me: WARNING: \"Unknown CPU for host -- $host_cpu\"" >&2;}
         aros_host_arch="linux"
         aros_host_cflags="$aros_host_cflags $aros_host_cc_pipe"
 
-        if test "$aros_target_variant" = "android"; then
+        if test "$enable_target_variant" = "android"; then
             android_build_os="linux-x86"
             android_tool="android"
             default_android_sdk="/opt/android-sdk-linux_x86"
@@ -6274,7 +6280,7 @@ printf "%s\n" "$aros_host_make" >&6; }
         if [ -z ${SED+x} ]; then
             SED="gsed";
         fi
-        if test "$aros_target_variant" = "android"; then
+        if test "$enable_target_variant" = "android"; then
             android_build_os="darwin-x86"
             android_tool="android"
             default_android_sdk="/android-sdk-mac_x86"
@@ -6423,7 +6429,7 @@ printf "%s\n" "$as_me: WARNING: \"Unknown CPU for host -- $host_cpu\"" >&2;}
         aros_host_arch="cygwin"
         aros_host_cflags="$aros_host_cflags $aros_host_cc_pipe"
         host_cc_elf=no
-        if test "$aros_target_variant" = "android"; then
+        if test "$enable_target_variant" = "android"; then
             android_build_os="windows"
             android_tool="android.bat"
             default_android_sdk="/cygdrive/c/android-sdk-windows-1.6_r1"
@@ -6445,7 +6451,7 @@ printf "%s\n" "$as_me: WARNING: \"Unknown CPU for host -- $host_cpu\"" >&2;}
         aros_host_arch="mingw32"
         aros_host_cflags="$aros_host_cflags $aros_host_cc_pipe"
         host_cc_elf=no
-        if test "$aros_target_variant" = "android"; then
+        if test "$enable_target_variant" = "android"; then
             android_build_os="windows"
             android_tool="android.bat"
             default_android_sdk="/c/android-sdk-windows-1.6_r1"
@@ -10419,6 +10425,23 @@ printf "%s\n" "$aros_sdk_version" >&6; }
     ;;
 
 "android")
+            android_modern="no"
+    default_android_ndk="none"
+    default_sdk_version="12"
+    default_ndk_version="9"
+    default_apk_version="release"
+    case "$target_cpu" in
+        *aarch64*)
+            android_modern="yes"
+            default_sdk_version="35"
+            default_ndk_version="29"
+            default_apk_version="debug"
+            if test "$ANDROID_HOME" != ""; then
+                default_android_sdk="$ANDROID_HOME"
+            fi
+            ;;
+    esac
+
     { printf "%s\n" "$as_me:${as_lineno-$LINENO}: checking Android SDK path" >&5
 printf %s "checking Android SDK path... " >&6; }
 
@@ -10436,13 +10459,18 @@ printf "%s\n" "$aros_android_sdk" >&6; }
 
     { printf "%s\n" "$as_me:${as_lineno-$LINENO}: checking Android NDK path" >&5
 printf %s "checking Android NDK path... " >&6; }
+    if test "$android_modern" = "yes"; then
+                for d in `ls -d $aros_android_sdk/ndk/[0-9]* 2>/dev/null | sort -V`; do
+            default_android_ndk="$d"
+        done
+    fi
 
 # Check whether --with-ndk was given.
 if test ${with_ndk+y}
 then :
   withval=$with_ndk; aros_android_ndk="$withval"
 else case e in #(
-  e) aros_android_ndk="none" ;;
+  e) aros_android_ndk="$default_android_ndk" ;;
 esac
 fi
 
@@ -10457,7 +10485,7 @@ if test ${with_sdk_version+y}
 then :
   withval=$with_sdk_version; aros_sdk_version="$withval"
 else case e in #(
-  e) aros_sdk_version="12" ;;
+  e) aros_sdk_version="$default_sdk_version" ;;
 esac
 fi
 
@@ -10473,8 +10501,137 @@ printf "%s\n" "$aros_sdk_version" >&6; }
         as_fn_error $? "Android platform $aros_android_level is not installed" "$LINENO" 5
     fi
 
-    export PATH="$aros_android_sdk/tools:$PATH"
-    # Extract the first word of "$android_tool", so it can be a program name with args.
+    if test "$android_modern" = "yes"; then
+        { printf "%s\n" "$as_me:${as_lineno-$LINENO}: checking Android SDK build tools" >&5
+printf %s "checking Android SDK build tools... " >&6; }
+        android_build_tools=""
+        for d in `ls -d $aros_android_sdk/build-tools/* 2>/dev/null | sort -V`; do
+            if test -x $d/aapt2 -a -x $d/d8 -a -x $d/apksigner; then
+                android_build_tools="$d"
+            fi
+        done
+        { printf "%s\n" "$as_me:${as_lineno-$LINENO}: result: $android_build_tools" >&5
+printf "%s\n" "$android_build_tools" >&6; }
+        req_avail=yes
+if test "$android_build_tools" = ""; then
+    req_avail=no
+fi
+if test "$android_build_tools" = "no"; then
+    req_avail=no
+fi
+if test "$req_avail" = "no"; then
+    as_fn_error $? "build-tools is required to build AROS. Please install and run configure again." "$LINENO" 5
+fi
+
+        # Extract the first word of "javac", so it can be a program name with args.
+set dummy javac; ac_word=$2
+{ printf "%s\n" "$as_me:${as_lineno-$LINENO}: checking for $ac_word" >&5
+printf %s "checking for $ac_word... " >&6; }
+if test ${ac_cv_path_javac+y}
+then :
+  printf %s "(cached) " >&6
+else case e in #(
+  e) case $javac in
+  [\\/]* | ?:[\\/]*)
+  ac_cv_path_javac="$javac" # Let the user override the test with a path.
+  ;;
+  *)
+  as_save_IFS=$IFS; IFS=$PATH_SEPARATOR
+for as_dir in $PATH
+do
+  IFS=$as_save_IFS
+  case $as_dir in #(((
+    '') as_dir=./ ;;
+    */) ;;
+    *) as_dir=$as_dir/ ;;
+  esac
+    for ac_exec_ext in '' $ac_executable_extensions; do
+  if as_fn_executable_p "$as_dir$ac_word$ac_exec_ext"; then
+    ac_cv_path_javac="$as_dir$ac_word$ac_exec_ext"
+    printf "%s\n" "$as_me:${as_lineno-$LINENO}: found $as_dir$ac_word$ac_exec_ext" >&5
+    break 2
+  fi
+done
+  done
+IFS=$as_save_IFS
+
+  ;;
+esac ;;
+esac
+fi
+javac=$ac_cv_path_javac
+if test -n "$javac"; then
+  { printf "%s\n" "$as_me:${as_lineno-$LINENO}: result: $javac" >&5
+printf "%s\n" "$javac" >&6; }
+else
+  { printf "%s\n" "$as_me:${as_lineno-$LINENO}: result: no" >&5
+printf "%s\n" "no" >&6; }
+fi
+
+
+        if test "$javac" = ""; then
+            { printf "%s\n" "$as_me:${as_lineno-$LINENO}: WARNING: Java compiler is missing, Java bootstrap can't be built" >&5
+printf "%s\n" "$as_me: WARNING: Java compiler is missing, Java bootstrap can't be built" >&2;}
+        fi
+        # Extract the first word of "zip", so it can be a program name with args.
+set dummy zip; ac_word=$2
+{ printf "%s\n" "$as_me:${as_lineno-$LINENO}: checking for $ac_word" >&5
+printf %s "checking for $ac_word... " >&6; }
+if test ${ac_cv_path_zip+y}
+then :
+  printf %s "(cached) " >&6
+else case e in #(
+  e) case $zip in
+  [\\/]* | ?:[\\/]*)
+  ac_cv_path_zip="$zip" # Let the user override the test with a path.
+  ;;
+  *)
+  as_save_IFS=$IFS; IFS=$PATH_SEPARATOR
+for as_dir in $PATH
+do
+  IFS=$as_save_IFS
+  case $as_dir in #(((
+    '') as_dir=./ ;;
+    */) ;;
+    *) as_dir=$as_dir/ ;;
+  esac
+    for ac_exec_ext in '' $ac_executable_extensions; do
+  if as_fn_executable_p "$as_dir$ac_word$ac_exec_ext"; then
+    ac_cv_path_zip="$as_dir$ac_word$ac_exec_ext"
+    printf "%s\n" "$as_me:${as_lineno-$LINENO}: found $as_dir$ac_word$ac_exec_ext" >&5
+    break 2
+  fi
+done
+  done
+IFS=$as_save_IFS
+
+  ;;
+esac ;;
+esac
+fi
+zip=$ac_cv_path_zip
+if test -n "$zip"; then
+  { printf "%s\n" "$as_me:${as_lineno-$LINENO}: result: $zip" >&5
+printf "%s\n" "$zip" >&6; }
+else
+  { printf "%s\n" "$as_me:${as_lineno-$LINENO}: result: no" >&5
+printf "%s\n" "no" >&6; }
+fi
+
+
+        req_avail=yes
+if test "$zip" = ""; then
+    req_avail=no
+fi
+if test "$zip" = "no"; then
+    req_avail=no
+fi
+if test "$req_avail" = "no"; then
+    as_fn_error $? "zip is required to build AROS. Please install and run configure again." "$LINENO" 5
+fi
+    else
+        export PATH="$aros_android_sdk/tools:$PATH"
+        # Extract the first word of "$android_tool", so it can be a program name with args.
 set dummy $android_tool; ac_word=$2
 { printf "%s\n" "$as_me:${as_lineno-$LINENO}: checking for $ac_word" >&5
 printf %s "checking for $ac_word... " >&6; }
@@ -10520,7 +10677,7 @@ printf "%s\n" "no" >&6; }
 fi
 
 
-    req_avail=yes
+        req_avail=yes
 if test "$android_tool" = ""; then
     req_avail=no
 fi
@@ -10530,6 +10687,7 @@ fi
 if test "$req_avail" = "no"; then
     as_fn_error $? "android is required to build AROS. Please install and run configure again." "$LINENO" 5
 fi
+    fi
 
     if test "$aros_android_ndk" != "none"; then
         { printf "%s\n" "$as_me:${as_lineno-$LINENO}: checking what Android NDK version to use" >&5
@@ -10540,7 +10698,7 @@ if test ${with_ndk_version+y}
 then :
   withval=$with_ndk_version; aros_ndk_version="$withval"
 else case e in #(
-  e) aros_ndk_version="9" ;;
+  e) aros_ndk_version="$default_ndk_version" ;;
 esac
 fi
 
@@ -10548,7 +10706,8 @@ fi
 printf "%s\n" "$aros_ndk_version" >&6; }
     fi
 
-    # Extract the first word of "ant", so it can be a program name with args.
+    if test "$android_modern" != "yes"; then
+        # Extract the first word of "ant", so it can be a program name with args.
 set dummy ant; ac_word=$2
 { printf "%s\n" "$as_me:${as_lineno-$LINENO}: checking for $ac_word" >&5
 printf %s "checking for $ac_word... " >&6; }
@@ -10594,9 +10753,10 @@ printf "%s\n" "no" >&6; }
 fi
 
 
-    if test "$ant" = ""; then
-        { printf "%s\n" "$as_me:${as_lineno-$LINENO}: WARNING: Apache Ant is missing, Java bootstrap can't be built automatically" >&5
+        if test "$ant" = ""; then
+            { printf "%s\n" "$as_me:${as_lineno-$LINENO}: WARNING: Apache Ant is missing, Java bootstrap can't be built automatically" >&5
 printf "%s\n" "$as_me: WARNING: Apache Ant is missing, Java bootstrap can't be built automatically" >&2;}
+        fi
     fi
 
     { printf "%s\n" "$as_me:${as_lineno-$LINENO}: checking Build debug or release apk" >&5
@@ -10607,7 +10767,7 @@ if test ${with_apk_version+y}
 then :
   withval=$with_apk_version; aros_android_antapk=$withval
 else case e in #(
-  e) aros_android_antapk=release ;;
+  e) aros_android_antapk=$default_apk_version ;;
 esac
 fi
 
@@ -10619,6 +10779,9 @@ printf "%s\n" "$aros_android_antapk" >&6; }
 
     target_extra_cfg+="$export_newline""# Android$export_newline""AROS_ANDROID_ANTAPK           := $aros_android_antapk$export_newline"
     host_extra_cfg+="$export_newline""# Android-specific$export_newline""ANDROID                       := $android_tool$export_newline""ANT		                      := $ant$export_newline"
+    if test "$android_modern" = "yes"; then
+        host_extra_cfg+="ANDROID_BUILD_TOOLS           := $android_build_tools$export_newline""ANDROID_JAR                   := $aros_android_sdk/platforms/$aros_android_level/android.jar$export_newline""ANDROID_MIN_SDK               := $aros_ndk_version$export_newline""ANDROID_TARGET_SDK            := $aros_sdk_version$export_newline""JAVAC                         := $javac$export_newline""ZIP                           := $zip$export_newline"
+    fi
     aros_target_options+="$export_newline""# Enable Android Gfx Driver$export_newline""OPT_HOST_ANDROIDGFX           := yes$export_newline"
 
         if test "$host_os" = "mingw32"; then
@@ -10851,14 +11014,15 @@ case "$target_os" in
                 target_cpu="aarch64"
                 aros_object_format="aarch64elf_aros"
                 aros_flavour="emulation"
-                aros_target_mkdep="$aros_target_mkdep -D__GNUC__ -Darm -D__linux__"
+                aros_target_mkdep="$aros_target_mkdep -D__GNUC__ -Daarch64 -D__linux__"
                 gcc_target_cpu="aarch64"
+                aros_isa_flags="$""(ISA_AARCH64_FLAGS)"
                 aros_config_cflags="$aros_config_cflags $""(CFLAGS_NO_STRICT_ALIASING) $""(CFLAGS_NO_OMIT_FP)"
                 aros_config_cxxflags="$aros_config_cxxflags $""(CFLAGS_NO_STRICT_ALIASING) $""(CFLAGS_NO_OMIT_FP)"
                 aros_config_aflags="$aros_config_aflags $""(CFLAGS_NO_STRICT_ALIASING)"
-                aros_c_libs="$aros_c_libs -laeabi"
-                gcc_default_float_abi="hard"
-                kernel_tool_prefix="aarch64-linux-gnueabihf-"
+                aros_nominal_depth=8
+                android_ndk_arch="arm64"
+                kernel_tool_prefix="aarch64-linux-gnu-"
                 llvm_target_cpu="AArch64"
                 ;;
             *armhf*)
@@ -10919,7 +11083,36 @@ case "$target_os" in
 
                 aros_nominal_width=320
                 aros_nominal_height=480
-                if test "$aros_android_ndk" = "none"; then
+                if test "$android_modern" = "yes"; then
+                    if test "$aros_android_ndk" = "none"; then
+                        as_fn_error $? "Android NDK is needed, use --with-ndk to specify its path" "$LINENO" 5
+                    fi
+                    android_ndk_bin=""
+                    for d in $aros_android_ndk/toolchains/llvm/prebuilt/*/bin; do
+                        if test -x $d/$target_cpu-linux-android$aros_ndk_version-clang; then
+                            android_ndk_bin="$d"
+                        fi
+                    done
+                    if test "$android_ndk_bin" = ""; then
+                        as_fn_error $? "No compiler for $target_cpu and API level $aros_ndk_version in Android NDK $aros_android_ndk" "$LINENO" 5
+                    fi
+
+                    aros_kernel_cc="$android_ndk_bin/$target_cpu-linux-android$aros_ndk_version-clang"
+                    aros_kernel_cxx="$aros_kernel_cc++"
+                    aros_kernel_cpp="$aros_kernel_cc"
+                    aros_kernel_ld="$android_ndk_bin/ld.lld"
+                    aros_kernel_as="$aros_kernel_cc"
+                    for t in ar ranlib nm strip objcopy objdump; do
+                        eval "aros_kernel_$t=$android_ndk_bin/llvm-$t"
+                    done
+                    aros_kernel_cflags="-fPIC"
+                    aros_kernel_ldflags=""
+
+                    android_sysinc="$android_ndk_bin/../sysroot/usr/include"
+                    aros_kernel_includes="-isystem $android_sysinc/$target_cpu-linux-android -isystem $android_sysinc -D__ANDROID__ -D__ANDROID_API__=$aros_ndk_version"
+
+                                                            aros_isa_flags="$aros_isa_flags -ffixed-x18"
+                elif test "$aros_android_ndk" = "none"; then
                                         aros_kernel_cflags="-mandroid"
                     aros_kernel_ldflags="-mandroid"
                     CFLAGS="-mandroid"
@@ -10933,9 +11126,13 @@ case "$target_os" in
                     aros_kernel_includes="-isystem $aros_android_ndk/usr/include"
                 fi
                 need_x11=no
+                need_alsa=no
+                need_sdl=no
                 # Disable implicit PIC mode
                 aros_config_cflags="$aros_config_cflags -fno-pic"
-                kernel_tool_prefix="$android_tool_prefix-"
+                if test "$android_modern" != "yes"; then
+                    kernel_tool_prefix="$android_tool_prefix-"
+                fi
             ;;
         esac
     ;;
@@ -12484,6 +12681,13 @@ else
 fi
 { printf "%s\n" "$as_me:${as_lineno-$LINENO}: result: $AROS_CROSSTOOLSDIR" >&5
 printf "%s\n" "$AROS_CROSSTOOLSDIR" >&6; }
+
+if test "$aros_target_variant" = "android" -a "$android_modern" = "yes"; then
+                aros_kernel_cc_includes="$""(SRCDIR)/arch/all-android/include"
+    if test "$aros_toolchain" = "gnu"; then
+        aros_kernel_cc_includes="$aros_kernel_cc_includes -isystem $""(shell $aros_toolchain_dir/$target_cpu-aros-gcc -print-file-name=include 2>/dev/null)"
+    fi
+fi
 
 #-----------------------------------------------------------------------------
 if test "$aros_toolchain" = "gnu" ; then
@@ -19072,7 +19276,7 @@ if test ${enable_alsa+y}
 then :
   enableval=$enable_alsa; enable_alsa="$enableval"
 else case e in #(
-  e) enable_alsa=yes ;;
+  e) enable_alsa="${need_alsa:-yes}" ;;
 esac
 fi
 
@@ -19655,7 +19859,7 @@ if test ${enable_sdl_hidd+y}
 then :
   enableval=$enable_sdl_hidd; sdl_hidd="$enableval"
 else case e in #(
-  e) sdl_hidd="auto" ;;
+  e) sdl_hidd="${need_sdl:-auto}" ;;
 esac
 fi
 
@@ -20607,7 +20811,7 @@ if test -n "$PKG_CONFIG"; then
 fi
 
 # Android support
-if test "$aros_target_variant" == "android"; then
+if test "$aros_target_variant" = "android"; then
     ac_config_files="$ac_config_files ${aros_gendir}/arch/all-android/bootstrap/app/default.properties:arch/all-android/bootstrap/app/default.properties.in"
 
 fi

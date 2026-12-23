@@ -53,6 +53,7 @@ struct AGFXBase
 #undef HiddKbdAB
 #undef HiddMouseAB
 #undef HiddAttrBase
+#undef HiddInputAB
 #define HiddChunkyBMAttrBase XSD(cl)->AttrBases[0]
 #define HiddBitMapAttrBase   XSD(cl)->AttrBases[1]
 #define HiddSyncAttrBase     XSD(cl)->AttrBases[2]
@@ -63,3 +64,4 @@ struct AGFXBase
 #define HiddKbdAB	     XSD(cl)->AttrBases[7]
 #define HiddMouseAB	     XSD(cl)->AttrBases[8]
 #define HiddAttrBase	     XSD(cl)->AttrBases[9]
+#define HiddInputAB	     XSD(cl)->AttrBases[10]

@@ -6,6 +6,9 @@ of this port is the same as of a generic Linux-hosted port.
 
  A minimum required Android version is 2.2 (API level 8).
 
+ Current 64-bit devices (AArch64, Android 10 and newer) are supported too, but they are built and installed in a
+different way. See section 2a. Sections 2 and 3 describe the old 32-bit variant.
+
  2. COMPILING.
 
  In order to compile Android-hosted AROS you need:
@@ -97,6 +100,26 @@ publish them. This key exists only because Android mandates it. It's neither mea
 authentication, nor serves for enforcing some limitations on the end user. These are reasons why key password
 is stored open in the SVN tree. It's possible to adjust the build system to use arbitrary system-specific key
 and password, but this is not done for simplicity reasons.
+
+ 2a. COMPILING FOR AARCH64.
+
+ You need an Android SDK (a platform and build-tools), an Android NDK, a JDK and zip. Neither Ant nor Gradle is
+used. If ANDROID_HOME is set, configure finds the SDK and the newest NDK inside it by itself:
+
+ configure --target=linux-aarch64 --enable-target-variant=android
+ make
+ make android-apk
+
+ --with-sdk and --with-ndk override the locations, --with-sdk-version and --with-ndk-version the API levels
+(35 and 29 by default). The result is AROSBootstrap.apk in the target directory. It contains the whole system,
+which is unpacked to application's private storage upon the first start; nothing has to be copied by hand.
+By default it is signed with ~/.android/debug.keystore.
+
+ All AROS code for this target is compiled with -ffixed-x18, and the toolchain libraries must be too: Android's
+libraries use this register for a shadow call stack. Don't reuse a toolchain built for plain linux-aarch64.
+
+ On the device "volume up" key shows and hides Android's on-screen keyboard, and "volume down" key acts as the
+right mouse button.
 
  3. INSTALLING.
 

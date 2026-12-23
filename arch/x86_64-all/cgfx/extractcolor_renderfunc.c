@@ -15,7 +15,7 @@
 
 #include <emmintrin.h>
 
-ULONG extcol_render(struct extcol_render_data *ecrd, LONG x_src, LONG y_src,
+ULONG extcol_render(struct extcol_render_data *ecrd, WORD x_src, WORD y_src,
                            OOP_Object *bm_obj, OOP_Object *dst_gc,
                            struct Rectangle *rect, struct GfxBase *GfxBase)
 {

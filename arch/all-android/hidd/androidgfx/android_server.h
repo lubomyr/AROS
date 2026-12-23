@@ -1,3 +1,5 @@
+#include <aros/cpu.h>
+
 #define cmd_Nak	       -1
 #define cmd_Query      0x80000001
 #define cmd_Show       0x80000002
@@ -19,14 +21,9 @@
 /*
  * Display server data packets consist of ULONGs. This makes it simpler to parse them in Java code.
  *
- * Yes, this is not 64-bit-safe. But:
- * a) Android isn't going to move to 64-bit machines for now.
- * b) Java doesn't have "pointer-sized" data type, it has either 32 bits (int)
- *    or 64 bits (long). And we don't want to cope with UQUADs here.
- * If support for 64 bits is ever needed, perhaps the best way is to make 64-bit
- * versions of some commands (which require a pointer), which use two ULONGs for it.
- * For this purpose we store addresses at the end of packets. It will be possible to determine
- * 64-bit versions just by increased length.
+ * Java doesn't have "pointer-sized" data type, it has either 32 bits (int) or 64 bits (long).
+ * Commands which need an address store it at the end of the packet. On 64-bit systems there is one
+ * ULONG more, with upper half of the address. The server recognizes it by increased length.
  *
  * The general conventions are:
  * - We send commands and get responses and event notifications from the server.
@@ -80,7 +77,7 @@ struct QueryRequest
 /* Show a single bitmap on display (v2) */
 struct ShowRequest
 {
-    struct WaitRequest req;		/* cmd_Show, 8				*/
+    struct WaitRequest req;		/* cmd_Show, SHOW_REQUEST_LEN		*/
     /* Request */
     ULONG	       displayid;	/* DisplayID, currently always zero	*/
     ULONG	       left;		/* Offset				*/
@@ -90,8 +87,19 @@ struct ShowRequest
     ULONG	       mod;		/* Bytes per line			*/
     ULONG	       orientation;	/* Orientation				*/
     ULONG	       addr;		/* Start address			*/
+#if (__WORDSIZE == 64)
+    ULONG	       addr_high;
+#endif
     /* Response has no data, only echo */
 };
+
+#if (__WORDSIZE == 64)
+#define SHOW_REQUEST_LEN 9
+#define SET_SHOW_ADDR(r, a) do { (r)->addr = (ULONG)(a); (r)->addr_high = (ULONG)((IPTR)(a) >> 32); } while(0)
+#else
+#define SHOW_REQUEST_LEN 8
+#define SET_SHOW_ADDR(r, a) ((r)->addr = (a))
+#endif
 
 /*
  * The following requests don't use WaitRequest because they don't need to be replied.

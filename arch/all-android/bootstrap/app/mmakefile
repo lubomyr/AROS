@@ -3,6 +3,8 @@ include $(SRCDIR)/config/aros.cfg
 APP_DIRS  := res src
 APP_FILES := .classpath .project build.properties AndroidManifest.xml
 
+ifeq ($(ANDROID_BUILD_TOOLS),)
+
 #MM
 android-bootstrap-setup:
 	@$(ECHO) Setting up Android project...
@@ -26,5 +28,31 @@ endif
 
 #MM
 android-bootstrap-build : $(ANT_BUILD_TARGET)
+
+else
+
+# With a current SDK the package is built by mkapk.sh. The whole system goes into it,
+# so this has to be done after everything else is built: "make android-apk".
+android-bootstrap-setup:
+
+android-bootstrap-build:
+	@$(ECHO) "Use 'make android-apk' to create the application when AROS is built."
+
+endif
+
+ifeq ($(AROS_ANDROID_ANTAPK),release)
+    ANDROID_KEY := KEYSTORE="$(HOME)/.android/AROS.keystore" KEYALIAS="AROS" KEYPASS="aros.org"
+endif
+
+#MM android-apk : kernel-bootstrap-hosted
+android-apk:
+	@$(ECHO) Building Android application...
+	@# Normally "make boot" creates this file. AROS refuses to boot without it.
+	@test -f "$(AROSDIR)/AROS.boot" || $(ECHO) "$(CPU)" > "$(AROSDIR)/AROS.boot"
+	@WORKDIR="$(GENDIR)/$(CURDIR)" APPDIR="$(SRCDIR)/$(CURDIR)" AROSDIR="$(AROSDIR)" \
+	    BUILD_TOOLS="$(ANDROID_BUILD_TOOLS)" ANDROID_JAR="$(ANDROID_JAR)" ABI="arm64-v8a" \
+	    NATIVE_LIB="$(AROSARCHDIR)/libAROSBootstrap.so" JAVAC="$(JAVAC)" ZIP_TOOL="$(ZIP)" \
+	    MIN_SDK="$(ANDROID_MIN_SDK)" TARGET_SDK="$(ANDROID_TARGET_SDK)" $(ANDROID_KEY) \
+	    OUTPUT="$(TARGETDIR)/AROSBootstrap.apk" $(SRCDIR)/$(CURDIR)/mkapk.sh
 
 #MM- boot-linux-$(CPU)-android: kernel-bootstrap-hosted android-bootstrap-setup android-bootstrap-build

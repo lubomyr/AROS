@@ -1,8 +1,10 @@
+#include <hidd/input.h>
+
 #define CLID_Hidd_Mouse_Android "hidd.mouse.android"
 
 struct mouse_data
 {
-    VOID (*mouse_callback)(APTR, struct pHidd_Mouse_ExtEvent *);
+    InputIrqCallBack_t mouse_callback;
     APTR callbackdata;
 };
 

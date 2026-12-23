@@ -12,11 +12,12 @@ void DisplayError(char *fmt, ...)
 {
     va_list args;
     jstring str;
+    JNIEnv *env = GetJavaEnv();
 
     va_start(args, fmt);
     vsnprintf(buf, sizeof(buf), fmt, args);
     va_end(args);
 
-    str = (*Java_Env)->NewStringUTF(Java_Env, buf);
-    (*Java_Env)->CallVoidMethod(Java_Env, Java_Object, DisplayError_mid, str);
+    str = (*env)->NewStringUTF(env, buf);
+    (*env)->CallVoidMethod(env, Java_Object, DisplayError_mid, str);
 }

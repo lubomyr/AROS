@@ -15,7 +15,7 @@ struct render_data
 };
 
 static LONG PixelHook(struct render_data *data, OOP_Object *bm, OOP_Object *gc,
-    LONG x, LONG y, struct GfxBase *GfxBase);
+    WORD x, WORD y, struct GfxBase *GfxBase);
 
 /*****************************************************************************
 
@@ -91,7 +91,7 @@ static LONG PixelHook(struct render_data *data, OOP_Object *bm, OOP_Object *gc,
 } /* ReadRGBPixel */
 
 static LONG PixelHook(struct render_data *data, OOP_Object *bm, OOP_Object *gc,
-    LONG x, LONG y, struct GfxBase *GfxBase)
+    WORD x, WORD y, struct GfxBase *GfxBase)
 {
     data->pixel = HIDD_BM_GetPixel(bm, x, y);
     return 0;

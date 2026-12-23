@@ -35,7 +35,7 @@ struct render_data
 /* Rows go through a bounded buffer so large blits need no large allocation */
 #define WPAA_BUFSIZE 65536
 
-static ULONG RenderHook(struct render_data *data, LONG srcx, LONG srcy,
+static ULONG RenderHook(struct render_data *data, WORD srcx, WORD srcy,
     OOP_Object *dstbm_obj, OOP_Object *dst_gc, struct Rectangle *rect,
     struct GfxBase *GfxBase);
 
@@ -339,7 +339,7 @@ static BOOL blend_is_generic(struct render_data *data, OOP_Object *bm, OOP_Objec
     return FALSE;
 }
 
-static ULONG RenderHook(struct render_data *data, LONG srcx, LONG srcy,
+static ULONG RenderHook(struct render_data *data, WORD srcx, WORD srcy,
     OOP_Object *dstbm_obj, OOP_Object *dst_gc, struct Rectangle *rect,
     struct GfxBase *GfxBase)
 {

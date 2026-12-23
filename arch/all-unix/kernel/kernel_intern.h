@@ -25,6 +25,15 @@
  * On Darwin sigset manipulation functions are redefined as macros, so they are slightly renamed here.
  * However they still present in libc as normal functions.
  */
+#if defined(__aarch64__) && !defined(HOST_OS_darwin)
+/*
+ * A signal frame takes more than 4.5 KB on AArch64 Linux, and even more with SVE.
+ * This is more than the whole stack of some tasks, so handlers need their own one.
+ */
+#define USE_SIGNAL_STACK
+#define SIGNAL_STACK_SIZE (256 * 1024)
+#endif
+
 struct KernelInterface
 {
     int     (*raise)(int sig);
@@ -56,6 +65,9 @@ struct KernelInterface
     int     (*pthread_kill)(void *thread, int sig);
     /* Masks interrupts in AROS's thread only (see KRN_SIGMASK) */
     int     (*pthread_sigmask)(int how, const sigset_t *set, sigset_t *oldset);
+#endif
+#ifdef USE_SIGNAL_STACK
+    int     (*sigaltstack)(const stack_t *ss, stack_t *old_ss);
 #endif
 };
 

@@ -1,8 +1,10 @@
+#include <hidd/input.h>
+
 #define CLID_Hidd_Kbd_Android "hidd.kbd.android"
 
 struct kbd_data
 {
-    VOID (*callback)(APTR, UWORD);
+    InputIrqCallBack_t callback;
     APTR   callbackdata;
 };
 

@@ -5,6 +5,7 @@
 */
 
 #include <aros/atomic.h>
+#include <aros/cpu.h>
 #include <aros/libcall.h>
 #include <aros/symbolsets.h>
 #include <proto/exec.h>
@@ -25,22 +26,41 @@ struct AlertRequest
     ULONG params;
     ULONG code;
     ULONG text;
+#if (__WORDSIZE == 64)
+    ULONG text_high;
+#endif
 };
 
 /* We hold our pointers in global variables because we haven't allocated anything yet */
 ssize_t (*host_write)(int fd, void *buf, size_t count);
 int alertPipe = -1;
+static char *alertBuffer;
+static unsigned int alertBufferSize;
 
 int SendAlert(uint32_t code, const char *text)
 {
     struct AlertRequest req;
     int res;
 
+    /* The server doesn't see our private memory, use the buffer shared with it */
+    if (alertBuffer)
+    {
+        unsigned int i;
+
+        for (i = 0; i < alertBufferSize - 1 && text[i]; i++)
+            alertBuffer[i] = text[i];
+        alertBuffer[i] = 0;
+        text = alertBuffer;
+    }
+
     /* Prepare a message to server */
     req.cmd    = 0x00001000;    /* cmd_Alert                               */
-    req.params = 2;             /* Two parameters: code and string address */
+    req.params = sizeof(req) / sizeof(ULONG) - 2; /* Code and string address */
     req.code   = code;
     req.text   = (IPTR)text;
+#if (__WORDSIZE == 64)
+    req.text_high = (IPTR)text >> 32;
+#endif
 
     /* Send the packet */
     res = host_write(alertPipe, &req, sizeof(req));
@@ -82,6 +102,17 @@ static int Alert_Init(void *libc)
     D(bug("[Alert_Init] DisplayPipe pointer: %p\n", ptr));
 
     alertPipe = ptr ? *ptr : -1;
+
+    {
+        char **buffer = HostIFace->hostlib_GetPointer(libHandle, "AlertBuffer", NULL);
+        unsigned int *size = HostIFace->hostlib_GetPointer(libHandle, "AlertBufferSize", NULL);
+
+        if (buffer && size && *size)
+        {
+            alertBuffer     = *buffer;
+            alertBufferSize = *size;
+        }
+    }
 
     HostIFace->hostlib_Close(libHandle, NULL);
 

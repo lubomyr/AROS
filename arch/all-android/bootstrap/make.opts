@@ -4,6 +4,9 @@ EXE_SUFFIX     := .so
 
 ifeq ($(CPU), i386)
     EXEDIR := $(GENDIR)/arch/all-android/bootstrap/app/libs/x86
+else ifeq ($(CPU), aarch64)
+    # Current devices can have 16 KB memory pages
+    KERNEL_LDFLAGS += -Wl,-z,max-page-size=16384 -Wl,-soname,libAROSBootstrap.so
 else
     EXEDIR := $(GENDIR)/arch/all-android/bootstrap/app/libs/armeabi
 endif

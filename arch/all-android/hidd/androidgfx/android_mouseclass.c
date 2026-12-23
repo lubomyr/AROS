@@ -48,7 +48,7 @@ OOP_Object *AMouse__Root__New(OOP_Class *cl, OOP_Object *o, struct pRoot_New *ms
                 {
                 case aoHidd_Input_IrqHandler:
                     D(bug("[AMouse] Callback address 0x%p\n", tag->ti_Data));
-                    data->mouse_callback = (VOID (*)())tag->ti_Data;
+                    data->mouse_callback = (APTR)tag->ti_Data;
                     break;
                 }
             }
@@ -82,21 +82,12 @@ VOID AMouse__Root__Dispose(OOP_Class *cl, OOP_Object *o, OOP_Msg msg)
 
 VOID AMouse__Root__Get(OOP_Class *cl, OOP_Object *o, struct pRoot_Get *msg)
 {
-    struct mouse_data *data = OOP_INST_DATA(cl, o);
     ULONG  idx;
 
     if (IS_HIDDMOUSE_ATTR(msg->attrID, idx))
     {
         switch (idx)
         {
-            case aoHidd_Mouse_IrqHandler:
-                *msg->storage = (IPTR)data->mouse_callback;
-                return;
-
-            case aoHidd_Mouse_IrqHandlerData:
-                *msg->storage = (IPTR)data->callbackdata;
-                return;
-
 /*          case aoHidd_Mouse_State:
 
                 TODO: Implement this

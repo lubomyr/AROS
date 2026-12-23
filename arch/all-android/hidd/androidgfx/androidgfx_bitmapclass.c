@@ -158,7 +158,7 @@ VOID ABitmap__Root__Set(OOP_Class *cl, OOP_Object *obj, struct pRoot_Set *msg)
         struct ShowRequest show;
 
         show.req.cmd     = cmd_Show;
-        show.req.len     = 8;
+        show.req.len     = SHOW_REQUEST_LEN;
         show.displayid   = 0;
         show.left        = data->bm_left;
         show.top         = data->bm_top;
@@ -166,7 +166,7 @@ VOID ABitmap__Root__Set(OOP_Class *cl, OOP_Object *obj, struct pRoot_Set *msg)
         show.height      = data->bm_height;
         show.mod         = data->mod;
         show.orientation = data->orientation;
-        show.addr        = data->pixels;
+        SET_SHOW_ADDR(&show, data->pixels);
 
         DoRequest(&show.req, XSD(cl));
     }
