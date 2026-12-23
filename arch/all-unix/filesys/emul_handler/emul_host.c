@@ -1154,7 +1154,13 @@ LONG DoExamineEntry(struct emulbase *emulbase, struct filehandle *fh, char *Entr
                 last = fh->volumename;
 
             ead->ed_Name=next;
-            for(;;)
+            if (fh->charset && (EntryName || *fh->name))
+            {
+                if (next >= end || !HostToAROSName(fh->charset, last, next, end - next))
+                    return ERROR_BUFFER_OVERFLOW;
+                next += strlen(next) + 1;
+            }
+            else for(;;)
             {
                 if(next>=end)
                     return ERROR_BUFFER_OVERFLOW;
@@ -1172,10 +1178,8 @@ LONG DoExamineEntry(struct emulbase *emulbase, struct filehandle *fh, char *Entr
 LONG DoExamineNext(struct emulbase *emulbase, struct filehandle *fh,
                   struct FileInfoBlock *FIB)
 {
-    int i;
     struct stat st;
     struct dirent *dir;
-    char *src, *dest;
     LONG err;
 
     /* This operation does not make any sense on a file */
@@ -1234,18 +1238,8 @@ LONG DoExamineNext(struct emulbase *emulbase, struct filehandle *fh,
 
     DEXAM(bug("[emul] DirentryType %d\n", FIB->fib_DirEntryType));
 
-    /* fast copying of the filename */
-    src  = dir->d_name;
-    dest = &FIB->fib_FileName[1];
-
-    for (i =0; i<MAXFILENAMELENGTH-1;i++)
-    {
-        if(! (*dest++=*src++) )
-        {
-            break;
-        }
-    }
-    FIB->fib_FileName[0] = i;
+    HostToAROSName(fh->charset, dir->d_name, &FIB->fib_FileName[1], MAXFILENAMELENGTH - 1);
+    FIB->fib_FileName[0] = strlen(&FIB->fib_FileName[1]);
 
     return 0;
 }
@@ -1311,9 +1305,14 @@ LONG DoExamineAll(struct emulbase *emulbase, struct filehandle *fh, struct ExAll
 
         DEXAM(bug("[emul] Found entry %s\n", dir->d_name));
 
-        if (eac->eac_MatchString && !MatchPatternNoCase(eac->eac_MatchString, dir->d_name)) {
-            DEXAM(bug("[emul] Entry does not match, skipping\n"));
-            continue;
+        if (eac->eac_MatchString) {
+            char name[HOSTNAME_SIZE(255)];
+
+            HostToAROSName(fh->charset, dir->d_name, name, sizeof(name));
+            if (!MatchPatternNoCase(eac->eac_MatchString, name)) {
+                DEXAM(bug("[emul] Entry does not match, skipping\n"));
+                continue;
+            }
         }
 
         error = DoExamineEntry(emulbase, fh, dir->d_name, ead, end-(STRPTR)ead, type);

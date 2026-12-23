@@ -255,6 +255,7 @@ public class AROSBootstrap extends Application
 	    FileDescriptor writefd = new FileDescriptor();
 	    FileDescriptor audiofd = new FileDescriptor();
 
+	    CharacterSet.Update(this, GetRoot());
 	    Storage.Update(this, GetRoot());
 
 	    Log.d("AROS", "Starting AROS...");

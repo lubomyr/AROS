@@ -113,14 +113,19 @@ static LONG makefilename(struct emulbase *emulbase, char **dest, char **part, st
   
     dirlen = strlen(fh->hostname);
     flen = strlen(filename);
-    len = flen + dirlen + 2;
+    len = HOSTNAME_SIZE(flen) + dirlen + 1;
 
     *dest = AllocVecPooled(emulbase->mempool, len);
     if ((*dest))
     {
         CopyMem(fh->hostname, *dest, dirlen);
         c = *dest + dirlen;
-        if (flen)
+        if (flen && fh->charset)
+        {
+            *c++ = '/';
+            c = AROSToHostName(fh->charset, filename, c);
+        }
+        else if (flen)
             c = append(c, filename);
         *c = 0;
 
@@ -173,6 +178,7 @@ static LONG open_(struct emulbase *emulbase, struct filehandle *fhv, struct file
     if (fh)
     {
         fh->dl = (*handle)->dl;
+        fh->charset = (*handle)->charset;
 
         /* If no filename is given and the file-descriptor is one of the
          standard filehandles (stdin, stdout, stderr) ... */
@@ -240,6 +246,7 @@ static LONG create_dir(struct emulbase *emulbase, struct filehandle **handle,
   {
         fh->volumename = (*handle)->volumename;
         fh->dl         = (*handle)->dl;
+        fh->charset    = (*handle)->charset;
         
         ret = makefilename(emulbase, &fh->hostname, &fh->name, *handle, filename);
         if (!ret)
@@ -383,10 +390,10 @@ static LONG create_softlink(struct emulbase * emulbase,
     error = makefilename(emulbase, &dest, NULL, handle, name);
     if (!error)
     {
-        char *src = AllocVecPooled(emulbase->mempool, strlen(ref)+1);
+        char *src = AllocVecPooled(emulbase->mempool, HOSTNAME_SIZE(strlen(ref)));
         if (src)
         {
-            strcpy(src, ref);
+            AROSToHostName(handle->charset, ref, src);
             DLINK(bug("[emul] Link host name: %s\n", dest));
             error = DoSymLink(emulbase, src, dest);
             DLINK(bug("[emul] Error: %d\n", error));
@@ -454,6 +461,24 @@ static LONG read_softlink(struct emulbase *emulbase, struct filehandle *fh, CONS
         DLINK(bug("read_softlink: targetlen %d\n", targetlen));
 
         FreeVecPooled(emulbase->mempool, filename);
+
+        if (targetlen >= 0 && fh->charset)
+        {
+            char *host = AllocVecPooled(emulbase->mempool, targetlen + 1);
+
+            if (!host)
+            {
+                FreeVecPooled(emulbase->mempool, ln);
+                return ERROR_NO_FREE_STORE;
+            }
+            CopyMem(buffer, host, targetlen);
+            host[targetlen] = '\0';
+            if (HostToAROSName(fh->charset, host, buffer, *size))
+                targetlen = strlen(buffer);
+            else
+                targetlen = -2;
+            FreeVecPooled(emulbase->mempool, host);
+        }
 
         if (targetlen < 0)
             *size = targetlen;
@@ -678,6 +703,24 @@ static struct filehandle *new_volume(struct emulbase *emulbase, const char *path
     return NULL;
 }
 
+/*
+ * "Control" entry of MountList specifies the character set which this volume
+ * is presented in. If there's none, AROS gets host names as they are.
+ */
+static const struct emulcharset *get_charset(struct FileSysStartupMsg *fssm)
+{
+#ifdef HOST_UTF8_NAMES
+    struct DosEnvec *de = fssm ? BADDR(fssm->fssm_Environ) : NULL;
+
+    if (de && (de->de_TableSize >= DE_CONTROL) && de->de_Control)
+    {
+        DMOUNT(bug("[emul] Control: %b\n", de->de_Control));
+        return FindCharset(AROS_BSTR_ADDR(de->de_Control));
+    }
+#endif
+    return NULL;
+}
+
 #define FH_FROM(x) ((struct filehandle *)(x))
 #define FH_FROM_LOCK(x) \
         ({ BPTR _x = (BPTR)x; \
@@ -695,7 +738,7 @@ struct emulnotify
 {
     struct MinNode node;
     struct NotifyRequest *nr;
-    char *path;                 /* watched name, relative to the volume root */
+    char *path;                 /* watched host name, relative to the volume root */
 };
 
 struct notifydata
@@ -1269,6 +1312,7 @@ static void handlePacket(struct emulbase *emulbase, struct filehandle *fhv, stru
         struct NotifyRequest *nr = (struct NotifyRequest *)dp->dp_Arg1;
         struct emulnotify *en;
         const char *rel;
+        char *name = NULL;
         int len;
 
         DCMD(bug("[emul] %p ACTION_ADD_NOTIFY: %s\n", fhv, nr->nr_FullName));
@@ -1291,11 +1335,14 @@ static void handlePacket(struct emulbase *emulbase, struct filehandle *fhv, stru
         en = AllocMem(sizeof(struct emulnotify), MEMF_PUBLIC|MEMF_CLEAR);
         if (en)
         {
-            en->path = AllocVec(len + 1, MEMF_PUBLIC);
+            /* AROS name is placed at the end of the buffer, it's needed only here */
+            en->path = AllocVec(HOSTNAME_SIZE(len) + len + 1, MEMF_PUBLIC);
             if (en->path)
             {
-                CopyMem(rel, en->path, len);
-                en->path[len] = 0;
+                name = en->path + HOSTNAME_SIZE(len);
+                CopyMem(rel, name, len);
+                name[len] = 0;
+                AROSToHostName(fhv->charset, name, en->path);
             }
             else
             {
@@ -1318,7 +1365,7 @@ static void handlePacket(struct emulbase *emulbase, struct filehandle *fhv, stru
         if (nr->nr_Flags & NRF_NOTIFY_INITIAL)
         {
             fh = fhv;
-            if (open_(emulbase, fhv, &fh, en->path, ACCESS_READ, MODE_OLDFILE, 0, TRUE) == 0)
+            if (open_(emulbase, fhv, &fh, name, ACCESS_READ, MODE_OLDFILE, 0, TRUE) == 0)
             {
                 notify_send(nd, nr);
                 if (fh != fhv)
@@ -1429,6 +1476,8 @@ static void EmulHandler_work(struct ExecBase *SysBase)
         ReplyPkt(dp, DOSFALSE, ERROR_NO_FREE_STORE);
         return;
     }
+
+    fhv->charset = get_charset(fssm);
 
     /* Now, once we know all is well with the world,
      * we tell DOS that we're the handler for this

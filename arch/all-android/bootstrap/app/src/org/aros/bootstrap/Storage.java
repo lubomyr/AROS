@@ -108,7 +108,7 @@ final class Storage
 		return name;
 	}
 
-	static String GetMountEntry(String name, String path)
+	static String GetMountEntry(String name, String path, String charset)
 	{
 		return "FileSystem     = emul-handler\n" +
 			   "Device         = \"" + name + ":" + path + "\"\n" +
@@ -118,7 +118,8 @@ final class Storage
 			   "BlocksPerTrack = 1\n" +
 			   "DOSType        = 0x454D5500\n" +
 			   "StackSize      = 16384\n" +
-			   "Activate       = 1\n";
+			   "Activate       = 1\n" +
+			   "Control        = \"" + charset + "\"\n";
 	}
 
 	// Called before every start of AROS, because media could be changed
@@ -161,7 +162,7 @@ final class Storage
 			Log.d("AROS", "Volume " + name + ": " + path);
 			try (FileOutputStream out = new FileOutputStream(new File(dir, PREFIX + num)))
 			{
-				out.write(GetMountEntry(name, path.getPath()).getBytes(StandardCharsets.UTF_8));
+				out.write(GetMountEntry(name, path.getPath(), CharacterSet.GetName(context)).getBytes(StandardCharsets.UTF_8));
 				num++;
 			}
 			catch (IOException e)

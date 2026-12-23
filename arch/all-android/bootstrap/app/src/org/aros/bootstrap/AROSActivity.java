@@ -274,6 +274,14 @@ class DisplayView extends RelativeLayout
 				ToggleKeyboard();
 			}
 		});
+		keyboard.setOnLongClickListener(new View.OnLongClickListener()
+		{
+			public boolean onLongClick(View v)
+			{
+				AskCharacterSet();
+				return true;
+			}
+		});
 		AddButton(keyboard, 0);
 
 		pointerMode = new PointerModeButton(context);
@@ -347,6 +355,21 @@ class DisplayView extends RelativeLayout
 	private SharedPreferences GetSettings()
 	{
 		return getContext().getSharedPreferences("AROS", Context.MODE_PRIVATE);
+	}
+
+	private void AskCharacterSet()
+	{
+		new AlertDialog.Builder(getContext()).setTitle(R.string.charset_title)
+			.setSingleChoiceItems(R.array.charsets, GetSettings().getInt(CharacterSet.SETTING, CharacterSet.AUTO),
+								  new DialogInterface.OnClickListener()
+			{
+				public void onClick(DialogInterface dialog, int which)
+				{
+					GetSettings().edit().putInt(CharacterSet.SETTING, which).apply();
+					dialog.dismiss();
+					Toast.makeText(getContext(), R.string.charset_restart, Toast.LENGTH_LONG).show();
+				}
+			}).show();
 	}
 
 	private void SetRelative(boolean on)

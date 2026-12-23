@@ -17,6 +17,8 @@
 
 #include <sys/types.h>
 
+struct emulcharset;
+
 /* Internal form of our handle */
 struct filehandle
 {
@@ -28,6 +30,7 @@ struct filehandle
     struct DosList *dl;		/* Volume node					    */
     unsigned int locks;         /* Number of open locks				    */
     struct PlatformHandle ph;	/* Platform-specific data			    */
+    const struct emulcharset *charset; /* Character set of AROS names, NULL for no conversion */
 };
 
 /* type flags */
@@ -60,6 +63,13 @@ char *append(char *c, const char *filename);
 long startpos(char *name, long i);
 void copyname(char *result, char *name, long i);
 char *nextpart(char *sp);
+
+/* File name conversion (charset.c) */
+#define HOSTNAME_SIZE(len) ((len) * 3 + 1)
+
+const struct emulcharset *FindCharset(const char *name);
+BOOL HostToAROSName(const struct emulcharset *cs, const char *src, char *dest, ULONG size);
+char *AROSToHostName(const struct emulcharset *cs, const char *src, char *dest);
 
 extern const ULONG sizes[];
 

@@ -15,4 +15,12 @@
     <string name="storage_text">AROS can show internal storage of this device, memory cards and USB drives as its disks. This needs access to all files.\n\nWithout it AROS will have only its own system disk. You can change this later in Android settings.</string>
     <string name="storage_allow">Allow</string>
     <string name="storage_deny">Not now</string>
+    <string name="charset_title">Characters in file names</string>
+    <string name="charset_restart">This takes effect after AROS is restarted</string>
+    <!-- The order must match constants in CharacterSet.java -->
+    <string-array name="charsets">
+        <item>Automatic (by Android languages)</item>
+        <item>Latin-1</item>
+        <item>Cyrillic (1251)</item>
+    </string-array>
 </resources>

@@ -138,6 +138,13 @@ all files. This is asked once, before the first start, and can be changed later 
 writes a mount entry for every volume (DEVS:DOSDrivers/AND0, AND1, ...) before AROS starts, so AROS has to be rebooted
 in order to see a newly connected medium. Android kills AROS if it has an open file on a medium being removed.
 
+ Android keeps file names in UTF-8, and AROS uses 8-bit characters. Names on shared storage are converted either to
+Latin-1 or to windows-1251. By default the latter is used if there's a language with Cyrillic script among Android ones.
+A long press on the keyboard button allows to choose this manually, restart AROS after this. With windows-1251 "arial"
+and "ttcourier" fonts are replaced with outline ones which contain Cyrillic letters. Characters which don't exist in the
+chosen set are displayed as %XX codes, such files are still accessible. In mount entries the set is specified by Control
+keyword of emul-handler, this works on all Unix hosts. The system disk isn't converted.
+
  System-friendly m68k programs run via m68kemu.library, just start them as any others. They, and also Amiga fonts, need
 memory below 2 GB. The bootstrap looks for it, and AROS log tells the address: "RAM memory block allocated". If there's
 no free space large enough, AROS still works, but without these.

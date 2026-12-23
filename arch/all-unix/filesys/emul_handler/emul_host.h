@@ -5,6 +5,9 @@
 #include <hidd/unixio.h>
 #include <oop/oop.h>
 
+/* File names on the host are in UTF-8, see charset.c */
+#define HOST_UTF8_NAMES
+
 struct LibCInterface;
 
 struct PlatformHandle
