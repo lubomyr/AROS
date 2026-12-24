@@ -112,6 +112,7 @@ void m68k_process_stream_selected(struct M68KEmuContext *ctx, ULONG mproc, struc
                                   int which, BPTR stream);
 void m68k_process_curdir(struct M68KEmuContext *ctx, ULONG mproc, struct Task *task);
 void m68k_process_curdir_selected(struct M68KEmuContext *ctx, struct Task *task, BPTR lock);
+ULONG m68k_layerinfo_out(struct M68KEmuContext *ctx, struct Layer_Info *li);
 void m68k_screen_extras(struct M68KEmuContext *ctx, ULONG ms, struct Screen *scr);
 /* Repack a m68k RawDoFmt datastream into a native one - FreeMem() the result */
 APTR m68k_to_native_fmt_stream(struct M68KEmuContext *ctx, const char *fmt,

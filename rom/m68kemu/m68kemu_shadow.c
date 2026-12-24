@@ -453,6 +453,37 @@ void m68k_input_refresh_mouse(struct M68KEmuContext *ctx)
     m68k_write32(ctx, ib + M68K_IB_ACTIVEWINDOW, active);
 }
 
+/* A layer's Layer_Info, which programs lock while they look at the layers:
+   the one inside the Screen the program has, or else a handle, as from
+   NewLayerInfo() */
+ULONG m68k_layerinfo_out(struct M68KEmuContext *ctx, struct Layer_Info *li)
+{
+    const struct M68KStructLayout *layout = shadow_find_layout("Layer_Info");
+
+    for (UWORD i = 0; layout && li && i < ctx->num_shadows; i++)
+        if (!ctx->shadow_map[i].saved_addr_only && ctx->shadow_map[i].native_ptr == li &&
+            ctx->shadow_map[i].type == layout->shadow_type)
+            return ctx->shadow_map[i].m68k_addr;
+    return m68k_native_out(ctx, li);
+}
+
+/* A layer the program made or was given: its bounds and its RastPort, which
+   programs draw through. The RastPort of a window's layer is the one the
+   program has already. */
+static void m68k_layer_extras(struct M68KEmuContext *ctx, ULONG ml, struct Layer *l)
+{
+    ULONG owned, mrp = m68k_method_rp(ctx, l->rp, &owned);
+
+    m68k_write32(ctx, ml + M68K_LAYER_RP, mrp);
+    m68k_write32(ctx, ml + M68K_LAYER_LAYERINFO, m68k_layerinfo_out(ctx, l->LayerInfo));
+    m68k_write16(ctx, ml + M68K_LAYER_BOUNDS + 0, (UWORD)l->bounds.MinX);
+    m68k_write16(ctx, ml + M68K_LAYER_BOUNDS + 2, (UWORD)l->bounds.MinY);
+    m68k_write16(ctx, ml + M68K_LAYER_BOUNDS + 4, (UWORD)l->bounds.MaxX);
+    m68k_write16(ctx, ml + M68K_LAYER_BOUNDS + 6, (UWORD)l->bounds.MaxY);
+    if (owned)
+        m68k_write32(ctx, mrp + M68K_RP_LAYER, ml);
+}
+
 void m68k_screen_extras(struct M68KEmuContext *ctx, ULONG ms, struct Screen *scr)
 {
     const struct M68KStructLayout *cml = shadow_find_layout("ColorMap");
@@ -592,6 +623,11 @@ ULONG m68k_font_name(struct M68KEmuContext *ctx, struct TextFont *tf)
     ULONG naddr = 0, nlen;
     int free_slot = -1;
 
+    if (ctx->own_fonts && m68k_is_own_font(ctx, tf))
+    {
+        ULONG mf = m68k_own_font_of(ctx, tf);
+        return mf ? m68k_read32(ctx, mf + 10) : 0;
+    }
     if (!s || !s[0])
         return 0;
     for (int k = 0; k < 16; k++)
@@ -682,6 +718,9 @@ ULONG shadow_create(struct M68KEmuContext *ctx,
 {
     ULONG m = 0;
 
+    /* the twin of a font the program built: that font, left as it is */
+    if (ctx->own_fonts && m68k_is_own_font(ctx, native))
+        return m68k_own_font_of(ctx, native);
     for (UWORD i = 0; i < ctx->num_shadows; i++)
         if (!ctx->shadow_map[i].saved_addr_only && ctx->shadow_map[i].native_ptr == native &&
             ctx->shadow_map[i].type == layout->shadow_type)
@@ -722,6 +761,8 @@ ULONG shadow_create(struct M68KEmuContext *ctx,
         m68k_drawinfo_extras(ctx, m, (struct DrawInfo *)native);
     else if (!strcmp(layout->name, "TextFont"))
         m68k_textfont_extras(ctx, m, (struct TextFont *)native);
+    else if (!strcmp(layout->name, "Layer"))
+        m68k_layer_extras(ctx, m, (struct Layer *)native);
     return m;
 }
 

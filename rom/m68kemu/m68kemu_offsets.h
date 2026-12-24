@@ -205,6 +205,7 @@
 #define M68K_RP_AREAPTSZ            29
 #define M68K_LAYER_RP               12
 #define M68K_LAYER_BOUNDS           16
+#define M68K_LAYER_LAYERINFO        68
 #define M68K_SIZEOF_LAYER_SHADOW    160
 
 /* ── NewScreen struct offsets (m68k) ─────────────────────────────── */
@@ -248,6 +249,7 @@
 
 /* ── FileInfoBlock offsets (m68k) ────────────────────────────────── */
 
+#define M68K_DOSBASE_ROOT           34
 #define M68K_FIB_DISKKEY            0
 #define M68K_FIB_DIRENTRYTYPE       4
 #define M68K_FIB_FILENAME           8

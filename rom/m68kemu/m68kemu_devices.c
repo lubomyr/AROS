@@ -1066,8 +1066,11 @@ IPTR m68k_OpenDevice(struct M68KEmuContext *ctx, void *cpu)
        field can still hold whatever was in that memory before. A value that
        is not a port in the program's memory is not followed. */
     mport = m68k_read32(ctx, mio + IO_REPLYPORT);
-    slot->retry_reply_port = mport && !m68k_in_mem(ctx, mport, 34);
-    port = io_reply_port(ctx, slot->retry_reply_port ? 0 : mport, &own);
+    if (mport && !m68k_in_mem(ctx, mport, 34))
+        mport = 0;
+    /* without a port now, the one there when a request is sent is taken */
+    slot->retry_reply_port = !mport;
+    port = io_reply_port(ctx, mport, &own);
     if (!port)
     {
         FreeVec(io);

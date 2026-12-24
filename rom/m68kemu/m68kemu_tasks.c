@@ -335,7 +335,10 @@ static ULONG wait_core(struct M68KEmuContext *ctx, ULONG sigs, struct IORequest 
 
 ULONG m68k_wait_sigs(struct M68KEmuContext *ctx, ULONG sigs)
 {
-    return wait_core(ctx, sigs, NULL);
+    ULONG r = wait_core(ctx, sigs, NULL);
+
+    m68k_userports_out(ctx);
+    return r;
 }
 
 static void delay_native(struct M68KEmuContext *ctx, ULONG ticks, BOOL removable)

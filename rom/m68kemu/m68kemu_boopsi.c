@@ -27,6 +27,7 @@
 #include <intuition/gadgetclass.h>
 #include <intuition/cghooks.h>
 #include <intuition/imageclass.h>
+#include <intuition/pointerclass.h>
 #include <intuition/icclass.h>
 #include <libraries/gadtools.h>
 #include <reaction/reaction.h>
@@ -60,6 +61,11 @@ void *shadow_lookup(struct M68KEmuContext *ctx, ULONG m68k_addr);
 void  shadow_remove(struct M68KEmuContext *ctx, ULONG m68k_addr);
 ULONG shadow_register(struct M68KEmuContext *ctx, ULONG m68k_addr, void *native, UWORD type);
 ULONG m68k_window_shadow(struct M68KEmuContext *ctx, struct Window *w);
+void  m68k_window_closed(struct M68KEmuContext *ctx, ULONG mw);
+
+static void *shadow_typed(struct M68KEmuContext *ctx, ULONG addr, UWORD type);
+void m68k_image_gone(struct M68KEmuContext *ctx, APTR image);
+APTR m68k_image_object(struct M68KEmuContext *ctx, ULONG mi);
 
 #define SHADOW_BOBJ   31
 #define SHADOW_BCLASS 32
@@ -240,10 +246,77 @@ static ULONG m68k_object_of(struct M68KEmuContext *ctx, Object *o)
     return mo;
 }
 
+/* objects of imageclass and its subclasses start with a struct Image, not a
+   struct Gadget: their mirror body shows that */
+static BOOL is_image_class(Class *cl)
+{
+    for (; cl; cl = cl->cl_Super)
+        if (cl->cl_ID && !strcmp((const char *)cl->cl_ID, IMAGECLASS))
+            return TRUE;
+    return FALSE;
+}
+
+/* the data pointer only when native code set it: a 68k class may keep its
+   own value there */
+static void image_data_out(struct M68KEmuContext *ctx, ULONG mo, struct Image *im)
+{
+    UBYTE *data = (UBYTE *)im->ImageData;
+
+    m68k_write32(ctx, mo + 10, (data >= ctx->mem && data < ctx->mem + ctx->mem_size) ? host_to_m68k(ctx, data) : 0);
+}
+
+static void image_out(struct M68KEmuContext *ctx, ULONG mo, struct Image *im)
+{
+    m68k_write16(ctx, mo + 0, (UWORD)im->LeftEdge);
+    m68k_write16(ctx, mo + 2, (UWORD)im->TopEdge);
+    m68k_write16(ctx, mo + 4, (UWORD)im->Width);
+    m68k_write16(ctx, mo + 6, (UWORD)im->Height);
+    m68k_write16(ctx, mo + 8, (UWORD)im->Depth);
+    ctx->mem[mo + 14] = im->PlanePick;
+    ctx->mem[mo + 15] = im->PlaneOnOff;
+}
+
+/* what a 68k class wrote into its new object's struct Image */
+static void image_in(struct M68KEmuContext *ctx, ULONG mo, struct Image *im)
+{
+    im->LeftEdge   = (WORD)m68k_read16(ctx, mo + 0);
+    im->TopEdge    = (WORD)m68k_read16(ctx, mo + 2);
+    im->Width      = (WORD)m68k_read16(ctx, mo + 4);
+    im->Height     = (WORD)m68k_read16(ctx, mo + 6);
+    im->PlanePick  = ctx->mem[mo + 14];
+    im->PlaneOnOff = ctx->mem[mo + 15];
+}
+
+/* a new object as its native superclass left it, for the 68k class to see */
+static ULONG new_object_out(struct M68KEmuContext *ctx, Object *o)
+{
+    ULONG mo = m68k_object_of(ctx, o);
+
+    if (mo && is_image_class(OCLASS(o)))
+    {
+        image_out(ctx, mo, (struct Image *)o);
+        image_data_out(ctx, mo, (struct Image *)o);
+    }
+    return mo;
+}
+
+/* the native image object an address in the program stands for, or NULL */
+APTR m68k_image_object(struct M68KEmuContext *ctx, ULONG mi)
+{
+    Object *o = (Object *)shadow_typed(ctx, mi, SHADOW_BOBJ);
+
+    return o && is_image_class(OCLASS(o)) ? (APTR)o : NULL;
+}
+
 static void sync_gadget(struct M68KEmuContext *ctx, ULONG mo, Object *o)
 {
     struct Gadget *g = (struct Gadget *)o;
 
+    if (is_image_class(OCLASS(o)))
+    {
+        image_out(ctx, mo, (struct Image *)o);
+        return;
+    }
     if (mirror_free(native_base(ctx, OCLASS(o))))
         return;   /* no Gadget mirror: the body is the 68k classes' own data */
     m68k_write16(ctx, mo + 4, (UWORD)g->LeftEdge);
@@ -315,6 +388,7 @@ static void dt_forget(struct M68KEmuContext *ctx, struct M68KBoopsiObj *b)
 static void forget_object(struct M68KEmuContext *ctx, ULONG mo)
 {
     struct M68KBoopsiObj *b = bobj_of(ctx, mo);
+    m68k_image_gone(ctx, shadow_typed(ctx, mo, SHADOW_BOBJ));
     if (b)
     {
         dt_forget(ctx, b);
@@ -893,6 +967,21 @@ static struct TagItem *tags_in(struct M68KEmuContext *ctx, ULONG mtags, ULONG mo
         case IA_Font:
             ti->ti_Data = raw ? (IPTR)keep(ctx, mo, textattr_in(ctx, raw)) : 0;
             break;
+        case POINTERA_BitMap:
+            /* pointerclass copies the image into a sprite of its own */
+            ti->ti_Data = 0;
+            if (raw)
+            {
+                struct BitMap *own = AllocVec(sizeof(*own), MEMF_CLEAR), *bm;
+
+                if (own && (bm = m68k_bitmap_checked(ctx, raw, own)))
+                    ti->ti_Data = (IPTR)bm;
+                if (own && ti->ti_Data == (IPTR)own)
+                    keep(ctx, mo, own);
+                else
+                    FreeVec(own);
+            }
+            break;
         case LABEL_Mapping:
             /* UWORD pens indexed by the next image's colours */
             if (raw && raw < ctx->mem_size)
@@ -1267,7 +1356,7 @@ static IPTR do_method(struct M68KEmuContext *ctx, ULONG mo, Object *o, ULONG mms
         GetAttr(WINDOW_Window, o, (IPTR *)&w);
         r = DoMethod(o, WM_CLOSE);
         if (w && (mw = native_to_m68k(ctx, w, 1)))
-            shadow_remove(ctx, mw);
+            m68k_window_closed(ctx, mw);
         break;
     }
     case WM_HANDLEINPUT:
@@ -1393,7 +1482,7 @@ static IPTR thunk_boopsi_dispatch(struct M68KEmuContext *ctx, void *cpu)
         native_super_list(ctx, super, nmsg);
         r = CoerceMethodA(super, no, nmsg);
         if (nmsg->MethodID == OM_NEW)
-            return m68k_object_of(ctx, (Object *)r);
+            return new_object_out(ctx, (Object *)r);
         return (ULONG)r;
     }
     /* a 68k dispatcher's own method for a superclass of the object's class */
@@ -1437,7 +1526,7 @@ static IPTR thunk_boopsi_dispatch(struct M68KEmuContext *ctx, void *cpu)
                 FreeVec(t);
                 if (id == OM_NEW && r)
                 {
-                    mo = m68k_object_of(ctx, (Object *)r);
+                    mo = new_object_out(ctx, (Object *)r);
                     previous_out(ctx, &head, mo, (Object *)r);
                     return mo;
                 }
@@ -2098,7 +2187,16 @@ IPTR m68k_DisposeObject(struct M68KEmuContext *ctx, void *cpu)
     Object *o = shadow_lookup(ctx, mo);
     if (o)
     {
+        struct Window *w = NULL;
+        ULONG mw = 0;
+
+        /* a window object closes the window it still has open */
+        if (OCLASS(o)->cl_ID && !strcmp((const char *)OCLASS(o)->cl_ID, "window.class") &&
+            GetAttr(WINDOW_Window, o, (IPTR *)&w) && w)
+            mw = native_to_m68k(ctx, w, 1);
         DisposeObject(o);
+        if (mw)
+            m68k_window_closed(ctx, mw);
         finish_object_dispose(ctx, mo, o);
     }
     else if (guest_owned(ctx, mo))
@@ -2290,6 +2388,27 @@ static IPTR thunk_clib_RethinkLayout(struct M68KEmuContext *ctx, void *cpu)
                           struct Library *, c->native, 8, );
 }
 
+/* layout.gadget -54: LayoutLimits(A0=gadget, A1=limits, A2=font, A3=screen) */
+static IPTR thunk_clib_LayoutLimits(struct M68KEmuContext *ctx, void *cpu)
+{
+    struct M68KClassLib *c = CLIB;
+    Object *o = shadow_lookup(ctx, THUNK_A(0));
+    ULONG ml = THUNK_A(1);
+    struct LayoutLimits limits;
+
+    if (!c || !o || !m68k_in_mem(ctx, ml, 8)) return 0;
+    AROS_LVO_CALL4NR(void, AROS_LCA(struct Gadget *, (struct Gadget *)o, A0),
+                     AROS_LCA(struct LayoutLimits *, &limits, A1),
+                     AROS_LCA(struct TextFont *, shadow_lookup(ctx, THUNK_A(2)), A2),
+                     AROS_LCA(struct Screen *, shadow_lookup(ctx, THUNK_A(3)), A3),
+                     struct Library *, c->native, 9, );
+    m68k_write16(ctx, ml + 0, limits.MinWidth);
+    m68k_write16(ctx, ml + 2, limits.MinHeight);
+    m68k_write16(ctx, ml + 4, limits.MaxWidth);
+    m68k_write16(ctx, ml + 6, limits.MaxHeight);
+    return 0;
+}
+
 /* layout.gadget -60: PAGE_GetClass() */
 static IPTR thunk_clib_PageGetClass(struct M68KEmuContext *ctx, void *cpu)
 {
@@ -2328,6 +2447,7 @@ static const struct M68KThunkEntry clib_plain[] = {
 static const struct M68KThunkEntry clib_layout[] = {
     { 30, thunk_clib_GetClass },
     { 48, thunk_clib_RethinkLayout },
+    { 54, thunk_clib_LayoutLimits },
     { 60, thunk_clib_PageGetClass },
 };
 static const struct M68KThunkEntry clib_nodes[] = {
@@ -2380,7 +2500,7 @@ ULONG m68k_open_class_library(struct M68KEmuContext *ctx, const char *name, ULON
         return 0;
 
     if (!strcmp(base, "layout.gadget"))
-        tab = clib_layout, ntab = 3, kind = CK_LAYOUT;
+        tab = clib_layout, ntab = 4, kind = CK_LAYOUT;
     else if (!strcmp(base, "chooser.gadget") || !strcmp(base, "clicktab.gadget"))
         tab = clib_nodes, ntab = 5, kind = CK_NODES;
     else if (!strcmp(base, "radiobutton.gadget") || !strcmp(base, "speedbar.gadget"))
@@ -2727,6 +2847,8 @@ AROS_UFH3(static IPTR, m68k_class_hook,
             ts->gnewstack[count - 1].cl == (APTR)o &&
             ts->gnewstack[count - 1].depth == ts->msgdepth)
             ts->gnewstack[count - 1].obj = r;
+        if (no && is_image_class(OCLASS((Object *)no)))
+            image_in(ctx, r, (struct Image *)no);
         return (IPTR)no;
     }
     if (msg->MethodID == OM_DISPOSE && !object_dispose_active(ts, o))

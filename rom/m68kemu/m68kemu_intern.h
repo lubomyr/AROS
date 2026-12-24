@@ -69,6 +69,7 @@ struct M68KHeapAlloc
 struct M68KThunkEntry;
 struct RDArgs;
 struct M68KBitmapPlanes;
+struct M68KLayerBitMaps;
 struct M68KAslRequester;
 struct M68KGilWaiter;
 struct M68KEngineCPURef;
@@ -239,6 +240,9 @@ struct M68KEmuContext
     ULONG   cacr;               /* CacheControl() bits the program sees */
     ULONG   pch_stub;           /* 68k routine feeding characters to a hook */
     ULONG   fmt_stub;           /* 68k routine feeding characters to a PutChProc */
+    ULONG   dosinfo;            /* the program's DosInfo, and what its list was made from */
+    IPTR    dosinfo_sum;
+    struct M68KOwnFont *own_fonts;  /* twins of fonts the program built */
     UWORD   num_own_rps;        /* live SHADOW_OWNRP twins in shadow_map[] */
     struct                      /* rp_seen(): window and screen RastPorts */
     {
@@ -283,6 +287,7 @@ struct M68KEmuContext
     ULONG   cbm_planes[8];
     ULONG   cbm_bpr, cbm_depth, cbm_width, cbm_height;
     ULONG   cbm_copy;           /* containment: the shown planes, then a row of pens */
+    struct M68KLayerBitMaps *layer_bitmaps;  /* native copies of the BitMaps of the program's layers */
     struct M68KBitmapPlanes *bitmap_planes;  /* AllocBitMap planes shared with containment */
     ULONG   pubscreen_list;     /* the program's copy of the public screen list */
     UWORD   pubscreen_locks;    /* LockPubScreenList() calls not yet unlocked */
@@ -327,7 +332,7 @@ struct M68KEmuContext
         /* A close has deferred this binding; a peer cannot submit on it. */
         BOOL close_deferred;
         BOOL lost_process_port; /* DOS can reclaim the reply destination */
-        BOOL retry_reply_port;  /* OpenDevice saw a nonzero port outside program memory */
+        BOOL retry_reply_port;  /* no usable port at OpenDevice: look again at each send */
         struct Task *submitter;
         struct Task *departed;  /* exiting child that left this slot outstanding */
         struct MsgPort *ownport;
@@ -747,6 +752,11 @@ void  m68k_publish_gfxbase(struct M68KEmuContext *ctx, ULONG gb, struct Library 
 void  m68k_gfxbase_cleanup(struct M68KEmuContext *ctx);
 void  m68k_own_rps_freed(struct M68KEmuContext *ctx, ULONG start, ULONG end);
 void  m68k_own_rps_cleanup(struct M68KEmuContext *ctx);
+ULONG m68k_own_font_of(struct M68KEmuContext *ctx, const void *native);
+void  m68k_dosinfo_out(struct M68KEmuContext *ctx);
+BOOL  m68k_is_own_font(struct M68KEmuContext *ctx, const void *native);
+void  m68k_own_fonts_freed(struct M68KEmuContext *ctx, ULONG start, ULONG end);
+void  m68k_own_fonts_cleanup(struct M68KEmuContext *ctx);
 void  m68k_pubscreen_list_release(struct M68KEmuContext *ctx);
 #ifdef __cplusplus
 }
@@ -897,6 +907,8 @@ ULONG  M68KEmu_HeapAvail(struct M68KEmuContext *ctx, ULONG reqs);
 #endif
 
 struct BitMap *m68k_bitmap_in(struct M68KEmuContext *ctx, ULONG mb, struct BitMap *scratch);
+void m68k_userports_out(struct M68KEmuContext *ctx);
+struct BitMap *m68k_bitmap_checked(struct M68KEmuContext *ctx, ULONG mb, struct BitMap *scratch);
 BOOL m68k_bitmap_classic_planar(const struct BitMap *bm);
 BOOL m68k_bitmap_snapshot(struct M68KEmuContext *ctx, ULONG *planes, ULONG *planesize,
                           ULONG m, const struct BitMap *bm);

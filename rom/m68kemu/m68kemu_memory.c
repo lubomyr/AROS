@@ -367,6 +367,7 @@ void M68KEmu_DestroyContext(struct M68KEmuContext *ctx)
         FreeVec(n);
     }
     m68k_own_rps_cleanup(ctx);
+    m68k_own_fonts_cleanup(ctx);
     m68k_gfxbase_cleanup(ctx);
     M68KEmu_SegListsDone(ctx);         /* the records of the copies the program still holds */
     m68k_library_table_done(ctx);
@@ -607,6 +608,8 @@ void M68KEmu_HeapFree(struct M68KEmuContext *ctx, ULONG addr, ULONG size)
         M68KEmu_GuestObjectsFreed(ctx, blk, blk + blk_size);   /* objects 68k classes made in this block are gone */
     if (ctx->num_own_rps)
         m68k_own_rps_freed(ctx, blk, blk + blk_size);
+    if (ctx->own_fonts)
+        m68k_own_fonts_freed(ctx, blk, blk + blk_size);
     /* This removes shadow_map[] entries. msgport_invalidate_aliases() calls
        here from inside its own walk of shadow_map[]; that is safe only
        because the block it frees is a MsgPort shadow the emulator made,
