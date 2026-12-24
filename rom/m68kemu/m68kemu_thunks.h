@@ -34,6 +34,9 @@ struct M68KThunkEntry
 };
 
 /* Convenience macros for thunk implementations */
+#define M68K_AHI_FUNCS   20
+extern const struct M68KThunkEntry m68k_ahi_tab[M68K_AHI_FUNCS];   /* m68kemu_ahi.c */
+
 #define THUNK_D(n)       M68KEmu_GetD(cpu, n)
 #define THUNK_A(n)       M68KEmu_GetA(cpu, n)
 #define THUNK_PTR(n)     m68k_to_host_or_shadow(ctx, M68KEmu_GetA(cpu, n))

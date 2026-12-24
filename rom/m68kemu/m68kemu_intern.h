@@ -134,6 +134,7 @@ struct M68KTaskState
     void   *run_cpu;                      /* the entry CPU, also visible while the task waits */
     void   *nest_cpu[M68KEMU_MAX_NEST];   /* CPUs for calls from native code into 68k code */
     UWORD   nest_depth;
+    ULONG   cb_sp;                        /* 68k stack for a call with no 68k caller, 0: the shared one */
     struct { ULONG m68k; APTR native; APTR obj; } msgstack[16];   /* methods passed to 68k dispatchers */
     UWORD   msgdepth;
     struct { APTR cl; ULONG obj; UWORD depth; } gnewstack[16];   /* guest NewObjectA requests */
@@ -337,7 +338,12 @@ struct M68KEmuContext
         struct Task *departed;  /* exiting child that left this slot outstanding */
         struct MsgPort *ownport;
         struct M68KIoMap *audio_owner;
+        APTR  samples;          /* ahi.device: CMD_WRITE data in the host's byte order */
+        ULONG samples_size;
     } ioreqs[M68KEMU_MAX_IOREQS];
+    struct Library *ahi_base;       /* ahi.device while the program has it open (m68kemu_ahi.c) */
+    struct M68KAhiCtrl *ahi_ctrls;
+    struct M68KAhiRequester *ahi_requesters;
     struct M68KChild *held_children; /* exited children awaiting their own I/O */
     struct M68KHoldWaiter *hold_exiting; /* children inside m68k_ts_drop() taking holds */
     struct MsgPort *retired_twins;  /* disarmed port twins kept until context teardown */
@@ -473,6 +479,12 @@ struct M68KEmuContext
        it out again since): with the last owned hold it goes back to
        borrowed, until the lender gives it back */
     UBYTE   handle_lent[M68KEMU_MAX_HANDLES];
+    /* the locales the program has open, and how many times each: a locale.library
+       call is given no other value (see m68k_locale_in) */
+    #define M68KEMU_MAX_LOCALES  8
+    APTR    locales[M68KEMU_MAX_LOCALES];
+    UWORD   locale_opens[M68KEMU_MAX_LOCALES];
+    BOOL    locale_refused_said;
     BOOL    lock_refused_said;
     BOOL    lock_read_refused_said;   /* one refusal line for calls that read a lock */
     BOOL    fh_refused_said;          /* one refusal line for a value that is not a live file handle */
@@ -674,6 +686,9 @@ void  M68KEmu_ServiceWaitIRQs(struct M68KEmuContext *ctx, void *cpu);
 BOOL  M68KEmu_PrepareInputCallback(struct M68KEmuContext *ctx);
 BOOL  M68KEmu_CallInputCallback(struct M68KEmuContext *ctx, ULONG entry, const ULONG regs[15], ULONG *result);
 void  M68KEmu_FreeInputCallback(struct M68KEmuContext *ctx);
+void  m68k_ahi_cleanup(struct M68KEmuContext *ctx, BOOL locked);
+ULONG m68k_ahi_sample_unit(ULONG type);
+void  m68k_ahi_samples_in(APTR to, const void *from, ULONG size, ULONG unit);
 void  M68KEmu_FreeNestCpus(struct M68KEmuContext *ctx, struct M68KTaskState *ts);
 void  M68KEmu_StopCpu(struct M68KEmuContext *ctx, void *cpu);
 void  m68k_restore_windowptr(struct M68KEmuContext *ctx);

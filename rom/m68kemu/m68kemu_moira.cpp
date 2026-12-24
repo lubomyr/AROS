@@ -2047,6 +2047,8 @@ static ULONG call68k(struct M68KEmuContext *ctx, AROSMoira *outer, ULONG entry,
     AROSMoira &c = *cp;
     if (outer)
         sp = (outer->getA(7) - 256) & ~3u;
+    else if (ts->cb_sp)
+        sp = ts->cb_sp;
     else
     {
         if (!ctx->cb_stack_top)

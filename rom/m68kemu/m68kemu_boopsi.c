@@ -32,6 +32,7 @@
 #include <libraries/gadtools.h>
 #include <reaction/reaction.h>
 #include <classes/window.h>
+#include <classes/requester.h>
 #include <gadgets/layout.h>
 #include <gadgets/string.h>
 #include <gadgets/space.h>
@@ -1375,6 +1376,24 @@ static IPTR do_method(struct M68KEmuContext *ctx, ULONG mo, Object *o, ULONG mms
         break;
     case DTM_PROCLAYOUT:
         return dt_proclayout(ctx, mo, o, mmsg, NULL, NULL) ? 1 : 0;
+    case RM_OPENREQ:
+    {
+        /* { MethodID, tags, window, screen }: the program's other tasks run on
+           while the user reads */
+        ULONG mw = m68k_read32(ctx, mmsg + 8), ms = m68k_read32(ctx, mmsg + 12);
+        struct TagItem *t = object_tags_in(ctx, m68k_read32(ctx, mmsg + 4), mo, OCLASS(o));
+        struct orRequest m;
+
+        m.MethodID = id;
+        m.or_Attrs = t;
+        m.or_Window = mw ? shadow_lookup(ctx, mw) : NULL;
+        m.or_Screen = ms ? shadow_lookup(ctx, ms) : NULL;
+        m68k_gil_release(ctx);
+        r = DoMethodA(o, (Msg)&m);
+        m68k_gil_obtain(ctx);
+        FreeVec(t);
+        return (ULONG)r;
+    }
     case LBM_ADDNODE:
     case LBM_EDITNODE:
     case LBM_REMNODE:

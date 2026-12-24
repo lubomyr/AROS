@@ -11915,10 +11915,111 @@ static void pch_emit(struct M68KEmuContext *ctx, ULONG hook, ULONG object,
     ts->tail_a6 = ctx->m68k_sysbase;
 }
 
+/* A locale the program passes: one it has open, otherwise the default one
+   (NULL), as locale.library calls through function pointers in the structure.
+   The first other value gets a line in the log. */
+static struct Locale *m68k_locale_in(struct M68KEmuContext *ctx, ULONG v, const char *what)
+{
+    APTR loc = v ? m68k_to_host_or_shadow(ctx, v) : NULL;
+
+    if (!v)
+        return NULL;
+    for (ULONG i = 0; loc && i < M68KEMU_MAX_LOCALES; i++)
+        if (ctx->locales[i] == loc)
+            return (struct Locale *)loc;
+    if (!ctx->locale_refused_said)
+    {
+        ctx->locale_refused_said = TRUE;
+        m68k_log(ctx, "%s: %08lx is not an open locale, the default one is used", what, (unsigned long)v);
+    }
+    return NULL;
+}
+
+/* locale -156: OpenLocale(A0=name) */
+static IPTR thunk_locale_OpenLocale_m(struct M68KEmuContext *ctx, void *cpu)
+{
+    struct Locale *loc = OpenLocale(THUNK_A(0) ? (CONST_STRPTR)m68k_to_host(ctx, THUNK_A(0)) : NULL);
+    LONG slot = -1;
+
+    if (!loc)
+        return 0;
+    for (LONG i = M68KEMU_MAX_LOCALES - 1; i >= 0; i--)
+    {
+        if (ctx->locales[i] == loc)
+        {
+            slot = i;
+            break;
+        }
+        if (!ctx->locales[i])
+            slot = i;
+    }
+    if (slot < 0)
+    {
+        CloseLocale(loc);
+        return 0;
+    }
+    ctx->locales[slot] = loc;
+    ctx->locale_opens[slot]++;
+    return m68k_native_out(ctx, loc);
+}
+
+/* locale -42: CloseLocale(A0=locale) */
+static IPTR thunk_locale_CloseLocale_m(struct M68KEmuContext *ctx, void *cpu)
+{
+    struct Locale *loc = m68k_locale_in(ctx, THUNK_A(0), "CloseLocale");
+
+    for (ULONG i = 0; loc && i < M68KEMU_MAX_LOCALES; i++)
+        if (ctx->locales[i] == loc)
+        {
+            if (--ctx->locale_opens[i] == 0)
+            {
+                ctx->locales[i] = NULL;
+                m68k_bptr_drop(ctx, THUNK_A(0));
+            }
+            CloseLocale(loc);
+            break;
+        }
+    return 0;
+}
+
+/* locale -48, -54 and -84 to -144: a character in D0 */
+#define LOCALE_CHAR(fn) \
+static IPTR thunk_locale_##fn##_m(struct M68KEmuContext *ctx, void *cpu) \
+{ \
+    return (IPTR)fn(m68k_locale_in(ctx, THUNK_A(0), #fn), THUNK_D(0)); \
+}
+LOCALE_CHAR(ConvToLower)
+LOCALE_CHAR(ConvToUpper)
+LOCALE_CHAR(IsAlNum)
+LOCALE_CHAR(IsAlpha)
+LOCALE_CHAR(IsCntrl)
+LOCALE_CHAR(IsDigit)
+LOCALE_CHAR(IsGraph)
+LOCALE_CHAR(IsLower)
+LOCALE_CHAR(IsPrint)
+LOCALE_CHAR(IsPunct)
+LOCALE_CHAR(IsSpace)
+LOCALE_CHAR(IsUpper)
+LOCALE_CHAR(IsXDigit)
+
+/* locale -174: StrConvert(A0=locale, A1=string, A2=buffer, D0=bufferSize, D1=type) */
+static IPTR thunk_locale_StrConvert_m(struct M68KEmuContext *ctx, void *cpu)
+{
+    return (IPTR)StrConvert(m68k_locale_in(ctx, THUNK_A(0), "StrConvert"), (CONST_STRPTR)m68k_to_host(ctx, THUNK_A(1)),
+                            THUNK_PTR(2), THUNK_D(0), THUNK_D(1));
+}
+
+/* locale -180: StrnCmp(A0=locale, A1=string1, A2=string2, D0=length, D1=type) */
+static IPTR thunk_locale_StrnCmp_m(struct M68KEmuContext *ctx, void *cpu)
+{
+    return (IPTR)StrnCmp(m68k_locale_in(ctx, THUNK_A(0), "StrnCmp"), (CONST_STRPTR)m68k_to_host(ctx, THUNK_A(1)),
+                         (CONST_STRPTR)m68k_to_host(ctx, THUNK_A(2)), THUNK_D(0), THUNK_D(1));
+}
+
 /* locale -60: FormatDate(A0=locale, A1=template, A2=date, A3=hook) */
 static IPTR thunk_locale_FormatDate_m(struct M68KEmuContext *ctx, void *cpu)
 {
-    struct Locale *loc = (struct Locale *)m68k_to_host_or_shadow(ctx, THUNK_A(0));
+    struct Locale *loc = m68k_locale_in(ctx, THUNK_A(0), "FormatDate");
     CONST_STRPTR tmpl = (CONST_STRPTR)m68k_to_host(ctx, THUNK_A(1));
     ULONG md = THUNK_A(2);
     struct DateStamp ds;
@@ -12068,7 +12169,7 @@ static int fs_template(const char *t, struct fs_arg *args)
    convert is not formatted, with a line in the log. */
 static IPTR thunk_locale_FormatString_m(struct M68KEmuContext *ctx, void *cpu)
 {
-    struct Locale *loc = (struct Locale *)m68k_to_host_or_shadow(ctx, THUNK_A(0));
+    struct Locale *loc = m68k_locale_in(ctx, THUNK_A(0), "FormatString");
     ULONG mtmpl = THUNK_A(1), margs = THUNK_A(2), off68[FS_MAXPOS + 2], offn[FS_MAXPOS + 2], result;
     const char *tmpl = (const char *)m68k_to_host(ctx, mtmpl);
     struct fs_arg args[FS_MAXPOS + 1];
@@ -12171,16 +12272,40 @@ static IPTR thunk_locale_GetCatalogStr_m(struct M68KEmuContext *ctx, void *cpu)
 /* locale -78: GetLocaleStr(A0=locale, D0=stringNum) */
 static IPTR thunk_locale_GetLocaleStr_m(struct M68KEmuContext *ctx, void *cpu)
 {
-    return native_str_out(ctx, GetLocaleStr(THUNK_A(0) ? THUNK_PTR(0) : NULL, THUNK_D(0)));
+    struct Locale *loc = m68k_locale_in(ctx, THUNK_A(0), "GetLocaleStr"), *own = NULL;
+    ULONG str;
+
+    if (!loc && !(loc = own = OpenLocale(NULL)))
+        return 0;
+    str = native_str_out(ctx, GetLocaleStr(loc, THUNK_D(0)));
+    CloseLocale(own);
+    return str;
 }
 
 const struct M68KThunkEntry m68kemu_thunks_locale_manual[] = {
+    { 42, thunk_locale_CloseLocale_m },
+    { 48, thunk_locale_ConvToLower_m },
+    { 54, thunk_locale_ConvToUpper_m },
     { 60, thunk_locale_FormatDate_m },
     { 66, thunk_locale_FormatString_m },
     { 72, thunk_locale_GetCatalogStr_m },
     { 78, thunk_locale_GetLocaleStr_m },
+    { 84, thunk_locale_IsAlNum_m },
+    { 90, thunk_locale_IsAlpha_m },
+    { 96, thunk_locale_IsCntrl_m },
+    { 102, thunk_locale_IsDigit_m },
+    { 108, thunk_locale_IsGraph_m },
+    { 114, thunk_locale_IsLower_m },
+    { 120, thunk_locale_IsPrint_m },
+    { 126, thunk_locale_IsPunct_m },
+    { 132, thunk_locale_IsSpace_m },
+    { 138, thunk_locale_IsUpper_m },
+    { 144, thunk_locale_IsXDigit_m },
+    { 156, thunk_locale_OpenLocale_m },
+    { 174, thunk_locale_StrConvert_m },
+    { 180, thunk_locale_StrnCmp_m },
 };
-const ULONG m68kemu_thunks_locale_manual_count = 4;
+const ULONG m68kemu_thunks_locale_manual_count = 21;
 
 /* Write the AvailFonts() result in the 68k layout: the count word, the
    records of 10 bytes (14 with a tag pointer), the tag lists on word

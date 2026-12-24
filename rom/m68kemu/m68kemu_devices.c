@@ -57,7 +57,29 @@ void *shadow_lookup(struct M68KEmuContext *ctx, ULONG m68k_addr);
 /* Distinct from Intuition's Window->UserPort (4), ExecBase list (17) and generated layouts (20+) */
 #define SHADOW_PORT_TWIN 19
 
-enum { DEV_STD, DEV_TIMER, DEV_AUDIO, DEV_INPUT, DEV_CONSOLE };
+enum { DEV_STD, DEV_TIMER, DEV_AUDIO, DEV_INPUT, DEV_CONSOLE, DEV_AHI };
+
+/* m68k AHIRequest after the IOStdReq: ahir_Version 48, ahir_Private[2] 52,
+   ahir_Type 60, ahir_Frequency 64, ahir_Volume 68, ahir_Position 72,
+   ahir_Link 76. The native one as in <devices/ahi.h>. */
+#define AHIR_VERSION   48
+#define AHIR_TYPE      60
+#define AHIR_FREQUENCY 64
+#define AHIR_VOLUME    68
+#define AHIR_POSITION  72
+#define AHIR_LINK      76
+#define AHIR_SIZE      80
+
+struct AHIRequest
+{
+    struct IOStdReq ahir_Std;
+    UWORD ahir_Version;
+    UWORD ahir_Pad1;
+    IPTR  ahir_Private[2];
+    ULONG ahir_Type, ahir_Frequency;
+    LONG  ahir_Volume, ahir_Position;
+    struct AHIRequest *ahir_Link;
+};
 
 /* m68k IOAudio after the IORequest: ioa_AllocKey 32, ioa_Data 34,
    ioa_Length 38, ioa_Period 42, ioa_Volume 44, ioa_Cycles 46 */
@@ -75,6 +97,7 @@ enum { DEV_STD, DEV_TIMER, DEV_AUDIO, DEV_INPUT, DEV_CONSOLE };
 static const struct { const char *name; UBYTE kind; } known_devices[] = {
     { "timer.device", DEV_TIMER },
     { "audio.device", DEV_AUDIO },
+    { "ahi.device", DEV_AHI },
     { "console.device", DEV_CONSOLE },
     { "input.device", DEV_INPUT },
     { "keyboard.device", DEV_STD },
@@ -131,6 +154,59 @@ static BOOL input_handler_command(const struct M68KIoMap *m)
            (m->native->io_Command == IND_ADDHANDLER || m->native->io_Command == IND_REMHANDLER);
 }
 
+/* The samples of a CMD_WRITE: AHI reads them from the program's memory, or
+   from a copy when they have another byte order there */
+static void ahi_in(struct M68KEmuContext *ctx, struct M68KIoMap *m)
+{
+    struct AHIRequest *ar = (struct AHIRequest *)m->native;
+    struct IOStdReq *io = &ar->ahir_Std;
+    ULONG a = m->m68k, data = m68k_read32(ctx, a + IO_DATA), link, unit;
+    struct M68KIoMap *lm;
+
+    ar->ahir_Version   = m68k_read16(ctx, a + AHIR_VERSION);
+    if (!io->io_Device)
+        return;                 /* for OpenDevice() */
+    ar->ahir_Type      = m68k_read32(ctx, a + AHIR_TYPE);
+    ar->ahir_Frequency = m68k_read32(ctx, a + AHIR_FREQUENCY);
+    ar->ahir_Volume    = m68k_read32(ctx, a + AHIR_VOLUME);
+    ar->ahir_Position  = m68k_read32(ctx, a + AHIR_POSITION);
+    link = m68k_read32(ctx, a + AHIR_LINK);
+    lm = link ? io_find(ctx, link) : NULL;
+    ar->ahir_Link      = lm && lm != m && lm->kind == DEV_AHI ? (struct AHIRequest *)lm->native : NULL;
+    if (ctx->trace_calls)
+        bug("[m68kemu] ahi.device: request %08lx type %lu rate %lu length %lu link %08lx -> %p\n",
+            (unsigned long)a, (unsigned long)ar->ahir_Type, (unsigned long)ar->ahir_Frequency,
+            (unsigned long)m68k_read32(ctx, a + IO_LENGTH), (unsigned long)link, ar->ahir_Link);
+    io->io_Length      = m68k_read32(ctx, a + IO_LENGTH);
+    io->io_Offset      = m68k_read32(ctx, a + IO_OFFSET);
+    io->io_Data        = NULL;
+    if (io->io_Command == CMD_READ)
+        io->io_Command = CMD_INVALID;   /* recording is not bridged */
+    if (io->io_Command != CMD_WRITE)
+        return;
+    if (!m68k_in_mem(ctx, data, io->io_Length))
+    {
+        io->io_Command = CMD_INVALID;
+        return;
+    }
+    io->io_Data = ctx->mem + data;
+    if ((unit = m68k_ahi_sample_unit(ar->ahir_Type)) == 1)
+        return;
+    if (m->samples_size < io->io_Length)
+    {
+        FreeVec(m->samples);
+        m->samples = AllocVec(io->io_Length, MEMF_PUBLIC);
+        m->samples_size = m->samples ? io->io_Length : 0;
+    }
+    if (!m->samples)
+    {
+        io->io_Command = CMD_INVALID;
+        return;
+    }
+    m68k_ahi_samples_in(m->samples, io->io_Data, io->io_Length, unit);
+    io->io_Data = m->samples;
+}
+
 static void io_in(struct M68KEmuContext *ctx, struct M68KIoMap *m)
 {
     struct IORequest *io = m->native;
@@ -143,6 +219,8 @@ static void io_in(struct M68KEmuContext *ctx, struct M68KIoMap *m)
         tr->tr_time.tv_secs  = m68k_read32(ctx, a + IO_ACTUAL);
         tr->tr_time.tv_micro = m68k_read32(ctx, a + IO_LENGTH);
     }
+    else if (m->kind == DEV_AHI)
+        ahi_in(ctx, m);
     else if (m->kind == DEV_AUDIO)
     {
         struct IOAudio *ia = (struct IOAudio *)io;
@@ -489,6 +567,9 @@ static BOOL audio_copy_idle(struct M68KEmuContext *ctx, struct M68KIoMap *m)
 {
     struct IORequest *io = m->native;
 
+    if (io && m->kind == DEV_AHI)
+        return m->audio_owner && !m->waiting && !m->draining && !m->lost_process_port &&
+               !m->pending && !m->queued && CheckIO(io) && io->io_Message.mn_Node.ln_Type != NT_REPLYMSG;
     if (!io || !m->audio_owner || m->waiting || m->draining || m->lost_process_port || m->pending ||
         ((struct IOAudio *)io)->ioa_WriteMsg.mn_Node.ln_Type == NT_REPLYMSG)
         return FALSE;
@@ -629,13 +710,54 @@ static void io_refresh_reply_port(struct M68KEmuContext *ctx, struct M68KIoMap *
     }
 }
 
+/* A program sends a copy of the request it opened ahi.device with, to have
+   the next buffer waiting while one plays. */
+static struct M68KIoMap *ahi_copy_map(struct M68KEmuContext *ctx, ULONG addr)
+{
+    struct M68KIoMap *owner = NULL, *m;
+    struct AHIRequest *ar;
+    ULONG unit;
+
+    if (!m68k_in_mem(ctx, addr, AHIR_SIZE))
+        return NULL;
+    unit = m68k_read32(ctx, addr + IO_UNIT);
+    for (ULONG i = 0; i < M68KEMU_MAX_IOREQS; i++)
+    {
+        struct M68KIoMap *e = &ctx->ioreqs[i];
+
+        if (e->native && e->kind == DEV_AHI && !e->audio_owner && !e->close_deferred &&
+            e->native->io_Unit && (!owner || m68k_read32(ctx, e->m68k + IO_UNIT) == unit))
+            owner = e;
+    }
+    if (!owner || !(m = io_free_slot(ctx)) || io_find(ctx, addr) ||
+        !(ar = AllocVec(sizeof(*ar), MEMF_PUBLIC | MEMF_CLEAR)))
+        return NULL;
+    m->native = (struct IORequest *)ar;
+    m->m68k = addr;
+    if (!audio_copy_reply_port(ctx, m))
+    {
+        FreeVec(ar);
+        m->native = NULL;
+        m->m68k = 0;
+        return NULL;
+    }
+    m->kind = DEV_AHI;
+    m->audio_owner = owner;
+    m->native->io_Device = owner->native->io_Device;
+    m->native->io_Unit = owner->native->io_Unit;
+    m->native->io_Message.mn_Length = sizeof(*ar);
+    /* AHI counts the requests of one open together */
+    ar->ahir_Private[1] = (IPTR)owner->native;
+    return m;
+}
+
 /* A copied request shares the device open and owns its own native message.
    Every submit path (BeginIO, DoIO, SendIO) starts here. */
 static struct M68KIoMap *io_submit_map(struct M68KEmuContext *ctx, ULONG addr)
 {
     struct M68KIoMap *m = io_find(ctx, addr);
 
-    if (m && !m->audio_owner)
+    if (m && (!m->audio_owner || m->kind == DEV_AHI))
     {
         if (!io_wait_drained(ctx, m) || m->close_deferred ||
             (m->queued && !CheckIO(m->native)))
@@ -658,6 +780,8 @@ static struct M68KIoMap *io_submit_map(struct M68KEmuContext *ctx, ULONG addr)
     if (!m68k_in_mem(ctx, addr, IOA_SIZE))
         return NULL;
     ULONG base = m68k_read32(ctx, addr + IO_DEVICE);
+    if (!m && base && base == M68KEmu_FindLibBase(ctx, "ahi.device"))
+        return ahi_copy_map(ctx, addr);
     if (!base || base != M68KEmu_FindLibBase(ctx, "audio.device"))
         return NULL;
     struct M68KIoMap *owner = audio_open_owner(ctx, m68k_read16(ctx, addr + IOA_ALLOCKEY),
@@ -1019,6 +1143,17 @@ static const struct M68KThunkEntry dev_console_tab[] = {
     { 30, dev_BeginIO }, { 36, dev_AbortIO }, { 48, con_RawKeyConvert },
 };
 
+/* ahi.device: the device functions, then those of its library interface */
+static struct M68KThunkEntry dev_ahi_tab[2 + M68K_AHI_FUNCS] = {
+    { 30, dev_BeginIO }, { 36, dev_AbortIO },
+};
+
+static ULONG dev_ahi_funcs(void)
+{
+    memcpy(dev_ahi_tab + 2, m68k_ahi_tab, sizeof(m68k_ahi_tab));
+    return 2 + M68K_AHI_FUNCS;
+}
+
 /* exec -444: OpenDevice(A0=name, D0=unit, A1=ioRequest, D1=flags) -> D0 error */
 IPTR m68k_OpenDevice(struct M68KEmuContext *ctx, void *cpu)
 {
@@ -1047,7 +1182,8 @@ IPTR m68k_OpenDevice(struct M68KEmuContext *ctx, void *cpu)
     }
     kind = known_devices[i].kind;
     size = kind == DEV_TIMER ? sizeof(struct timerequest)
-         : kind == DEV_AUDIO ? sizeof(struct IOAudio) : sizeof(struct IOStdReq);
+         : kind == DEV_AUDIO ? sizeof(struct IOAudio)
+         : kind == DEV_AHI ? sizeof(struct AHIRequest) : sizeof(struct IOStdReq);
     slot = io_open_slot(ctx, mio);
     if (!slot)
     {
@@ -1094,6 +1230,8 @@ IPTR m68k_OpenDevice(struct M68KEmuContext *ctx, void *cpu)
     slot->submitter = NULL;
     slot->departed = NULL;
     slot->audio_owner = NULL;
+    slot->samples = NULL;
+    slot->samples_size = 0;
     io_in(ctx, slot);
 
     if (own)
@@ -1113,7 +1251,8 @@ IPTR m68k_OpenDevice(struct M68KEmuContext *ctx, void *cpu)
     /* the program calls the device through io_Device: an m68k base with thunks */
     devbase = M68KEmu_FindLibBase(ctx, name);
     if (!devbase)
-        devbase = M68KEmu_SetupDeviceOrResource(ctx, name, 16,
+        devbase = kind == DEV_AHI ? M68KEmu_SetupDeviceOrResource(ctx, name, 30, dev_ahi_tab, dev_ahi_funcs()) :
+                  M68KEmu_SetupDeviceOrResource(ctx, name, 16,
                     (kind == DEV_TIMER) ? dev_timer_tab :
                     (kind == DEV_CONSOLE) ? dev_console_tab : dev_std_tab,
                     (kind == DEV_TIMER) ? 7 : (kind == DEV_CONSOLE) ? 3 : 2);
@@ -1122,6 +1261,8 @@ IPTR m68k_OpenDevice(struct M68KEmuContext *ctx, void *cpu)
         m68k_write16(ctx, devbase + M68K_LIB_VERSION,  io->io_Device->dd_Library.lib_Version);
         m68k_write16(ctx, devbase + M68K_LIB_REVISION, io->io_Device->dd_Library.lib_Revision);
     }
+    if (kind == DEV_AHI)
+        ctx->ahi_base = &io->io_Device->dd_Library;
     if (kind == DEV_AUDIO)
     {
         io->io_Message.mn_Node.ln_Type = NT_FREEMSG;
@@ -1263,13 +1404,15 @@ static BOOL audio_drain(struct M68KIoMap *m, BOOL teardown)
         io_wait(NULL, m);
     m->queued = FALSE;
     m->submitter = NULL;
-    audio_discard_write_msg(&((struct IOAudio *)io)->ioa_WriteMsg);
+    if (m->kind == DEV_AUDIO)
+        audio_discard_write_msg(&((struct IOAudio *)io)->ioa_WriteMsg);
     return TRUE;
 }
 
 static void io_release(struct M68KEmuContext *ctx, struct M68KIoMap *m)
 {
     FreeVec(m->native);
+    FreeVec(m->samples);
     if (m->ownport)
         FreeVec(m->ownport);
     memset(m, 0, sizeof(*m));
@@ -1690,6 +1833,29 @@ BOOL m68k_devices_busy(const struct M68KEmuContext *ctx)
     return FALSE;
 }
 
+/* The copies of an ahi.device request end before the open they share does.
+   FALSE when AHI did not give one back. */
+static BOOL ahi_release_copies(struct M68KEmuContext *ctx, struct M68KIoMap *owner, BOOL locked)
+{
+    for (ULONG i = 0; i < M68KEMU_MAX_IOREQS; i++)
+    {
+        struct M68KIoMap *m = &ctx->ioreqs[i];
+        struct IORequest *io = m->native;
+
+        if (!io || m->kind != DEV_AHI || m->audio_owner != owner)
+            continue;
+        if (m->waiting || m->draining || m->lost_process_port ||
+            (m->queued && !io_drain_bounded(ctx, m, NULL, NULL, locked, NULL)))
+            return FALSE;
+        if (m->native != io)
+            continue;
+        if (!m->queued && io->io_Message.mn_Node.ln_Type == NT_REPLYMSG)
+            WaitIO(io);
+        io_release(ctx, m);
+    }
+    return TRUE;
+}
+
 /* Called from M68KEmu_DestroyContext() after input and audio cleanup and
    before m68k_port_twins_cleanup(). Drain and close any remaining open
    devices. A timed-out request retains its allocation and port; skip a
@@ -1704,6 +1870,8 @@ void m68k_devices_cleanup(struct M68KEmuContext *ctx)
         if (!io || m->kind == DEV_AUDIO || m->lost_process_port || m->waiting ||
             m->draining || input_reply_may_be_linked(m))
             continue;
+        if (m->kind == DEV_AHI && (m->audio_owner || !ahi_release_copies(ctx, m, FALSE)))
+            continue;           /* a copy goes with its owner */
         if (m->queued && !io_drain_bounded(ctx, m, NULL, NULL, FALSE, NULL))
             continue;
         if (m->kind == DEV_INPUT)
@@ -1727,6 +1895,19 @@ void m68k_devices_cleanup(struct M68KEmuContext *ctx)
         m68k_child_holds_cleanup(ctx, !ctx->eng_kept && !m68k_devices_busy(ctx));
 }
 
+/* The last open of ahi.device goes: so does what was made through its functions */
+static void ahi_close(struct M68KEmuContext *ctx, struct M68KIoMap *m, BOOL locked)
+{
+    for (ULONG i = 0; i < M68KEMU_MAX_IOREQS; i++)
+    {
+        struct M68KIoMap *e = &ctx->ioreqs[i];
+
+        if (e != m && e->native && e->kind == DEV_AHI && !e->audio_owner)
+            return;
+    }
+    m68k_ahi_cleanup(ctx, locked);
+}
+
 /* exec -450: CloseDevice(A1=ioRequest) */
 IPTR m68k_CloseDevice(struct M68KEmuContext *ctx, void *cpu)
 {
@@ -1739,6 +1920,11 @@ IPTR m68k_CloseDevice(struct M68KEmuContext *ctx, void *cpu)
     {
         audio_close(ctx, m, FALSE);
         return 0;
+    }
+    if (m->audio_owner)
+    {
+        m = m->audio_owner;     /* a copy names the same open */
+        addr = m->m68k;
     }
 
     struct IORequest *io = m->native;
@@ -1816,6 +2002,15 @@ IPTR m68k_CloseDevice(struct M68KEmuContext *ctx, void *cpu)
         m68k_ioreq_out(ctx, io);
         if (m68k_in_mem(ctx, addr, IO_MSGTYPE + 1))
             ctx->mem[addr + IO_MSGTYPE] = NT_FREEMSG;
+    }
+    if (m->kind == DEV_AHI)
+    {
+        m->close_deferred = TRUE;
+        if (!ahi_release_copies(ctx, m, TRUE))
+            return 0;
+        ahi_close(ctx, m, TRUE);
+        if (m->native != io || m->m68k != addr)
+            return 0;
     }
     CloseDevice(io);
     io_release(ctx, m);
