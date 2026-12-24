@@ -12,6 +12,7 @@ import java.nio.ByteBuffer;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipInputStream;
 
+import android.app.ActivityManager;
 import android.app.Application;
 import android.content.Intent;
 import android.content.res.Configuration;
@@ -323,7 +324,7 @@ public class AROSBootstrap extends Application
     		break;
 
     	default:
-    		System.exit(code);
+    		cb = new PowerOff();
     		break;
     	}
 
@@ -550,6 +551,23 @@ public class AROSBootstrap extends Application
     		// It's tedious to type AROSBootstrap.this. every time,
     		// so i simply forward the event to outer class.
 			AROSBootstrap.this.DoCommand(Command, Parameters);
+    	}
+    }
+
+    // Close all windows first. If the process just exits while a window is being opened,
+    // Android takes this for a crash and starts the application again.
+    class PowerOff implements Runnable
+    {
+    	private static final int EXIT_DELAY = 300;
+
+    	public void run()
+    	{
+    		ActivityManager am = (ActivityManager)getSystemService(ACTIVITY_SERVICE);
+
+    		for (ActivityManager.AppTask task : am.getAppTasks())
+    			task.finishAndRemoveTask();
+
+    		handler.postDelayed(new Runnable() { public void run() { System.exit(0); } }, EXIT_DELAY);
     	}
     }
 

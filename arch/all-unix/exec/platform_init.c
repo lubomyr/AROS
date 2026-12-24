@@ -11,7 +11,12 @@
 
 static const char *libc_symbols[] =
 {
+#ifdef HOST_OS_android
+    /* AROS process is a fork of Java VM, it must not run VM's exit handlers */
+    "_exit",
+#else
     "exit",
+#endif
 #ifdef HAVE_SWAPCONTEXT
     "getcontext",
     "makecontext",

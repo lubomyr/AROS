@@ -56,8 +56,8 @@ public class DisplayServer extends Thread
 		}
         catch (IOException e)
         {
+        	// AROS has just exited, HandleExit() decides what to do next
         	Log.d("AROS.Server", "Error writing input pipe");
-        	System.exit(0);
 		}
 	}
 
