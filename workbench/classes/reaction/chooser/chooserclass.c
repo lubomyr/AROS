@@ -118,7 +118,9 @@ static void chooser_set(Class *cl, Object *o, struct opSet *msg)
                 break;
             case CHOOSER_Labels:
                 chooser_free_own(data);
-                data->cd_Labels = (struct List *)tag->ti_Data;
+                /* ~0 is the ClassAct "detach list" sentinel, used while the
+                 * application modifies the list */
+                data->cd_Labels = tag->ti_Data == (IPTR)~0 ? NULL : (struct List *)tag->ti_Data;
                 data->cd_NumLabels = chooser_count_labels(data->cd_Labels);
                 break;
             case CHOOSER_Active:

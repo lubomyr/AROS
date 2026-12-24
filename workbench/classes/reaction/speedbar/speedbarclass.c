@@ -42,7 +42,8 @@ static void speedbar_set(Class *cl, Object *o, struct opSet *msg)
         switch (tag->ti_Tag)
         {
             case SPEEDBAR_Buttons:
-                data->sd_Buttons = (struct List *)tag->ti_Data;
+                /* ~0 detaches the list */
+                data->sd_Buttons = tag->ti_Data == (IPTR)~0 ? NULL : (struct List *)tag->ti_Data;
                 break;
             case SPEEDBAR_Orientation:
                 data->sd_Orientation = tag->ti_Data;

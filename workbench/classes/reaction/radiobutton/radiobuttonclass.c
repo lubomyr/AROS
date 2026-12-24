@@ -46,7 +46,8 @@ static void radiobutton_set(Class *cl, Object *o, struct opSet *msg)
         switch (tag->ti_Tag)
         {
             case RADIOBUTTON_Labels:
-                data->labels = (struct List *)tag->ti_Data;
+                /* ~0 detaches the list */
+                data->labels = tag->ti_Data == (IPTR)~0 ? NULL : (struct List *)tag->ti_Data;
                 break;
 
             case RADIOBUTTON_LabelArray:
