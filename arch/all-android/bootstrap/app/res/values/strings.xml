@@ -17,6 +17,13 @@
     <string name="storage_deny">Not now</string>
     <string name="charset_title">Characters in file names</string>
     <string name="charset_restart">This takes effect after AROS is restarted</string>
+    <string name="external_title">External display</string>
+    <string name="external_text">AROS is on %1$s.\nThis screen works as a touchpad.</string>
+    <!-- The order is used in AROSActivity.java -->
+    <string-array name="external_modes">
+        <item>AROS uses the whole external display</item>
+        <item>Same picture on both screens</item>
+    </string-array>
     <!-- The order must match constants in CharacterSet.java -->
     <string-array name="charsets">
         <item>Automatic (by Android languages)</item>

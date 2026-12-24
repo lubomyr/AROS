@@ -37,9 +37,12 @@ public class AROSBootstrap extends Application
 	public int DisplayHeight;
 	public int TitlebarSize;
 	public int Orientation;
+	// The same size in real pixels
+	public int PixelWidth;
+	public int PixelHeight;
+	// Orientation of the current AROS screen
+	private int ScreenOrientation = Configuration.ORIENTATION_UNDEFINED;
 	public BitmapData Bitmap;
-	// One AROS pixel takes this number of screen pixels in both directions
-	public int Scale = 1;
 	// Displayed while there is no AROS screen
 	public String StatusText;
 	public AROSActivity ui;
@@ -69,7 +72,7 @@ public class AROSBootstrap extends Application
 	static final int cmd_Alert  = 0x00001000;
 
 	// Current procotol version, must match display driver
-	static final int PROTOCOL_VERSION = 3;
+	static final int PROTOCOL_VERSION = 4;
 
 	// Some Linux signals
 	static final int SIGUSR2 = 12;
@@ -257,6 +260,10 @@ public class AROSBootstrap extends Application
 	    FileDescriptor writefd = new FileDescriptor();
 	    FileDescriptor audiofd = new FileDescriptor();
 
+	    // Another display could be connected since the last start
+	    if (ui != null)
+	    	ui.MeasureScreen();
+
 	    CharacterSet.Update(this, GetRoot());
 	    Storage.Update(this, GetRoot());
 
@@ -281,6 +288,7 @@ public class AROSBootstrap extends Application
 	{
 		// Drop the bitmap and signal this to UI
 		Bitmap = null;
+		ScreenOrientation = Configuration.ORIENTATION_UNDEFINED;
 		if (ui != null)
 			ui.Show(0, null);
 	}
@@ -362,16 +370,59 @@ public class AROSBootstrap extends Application
 		return addr;
 	}
 
-	private void DoCommand(int cmd, int[] params)
+	// Starts an activity with orientation of the current AROS screen
+	public void SelectActivity()
 	{
 		Class<?> ActivityClass;
 
+		switch (ScreenOrientation)
+		{
+			// These two classes have their orientations locked in AndroidManifest.xml.
+			// This way we can prevent unwanted screen rotation. Since AROS currently has no rotation
+			// support, AROS programs can't re-layout them on the fly because of resolution change
+			// (x:y becoming y:x).
+		case Configuration.ORIENTATION_PORTRAIT:
+			ActivityClass = PortraitActivity.class;
+			break;
+
+		case Configuration.ORIENTATION_LANDSCAPE:
+			ActivityClass = LandscapeActivity.class;
+			break;
+
+		default:
+			return;
+		}
+
+		if (ui != null)
+		{
+			// An external display has its own orientation, and the device can be held in any way
+			if ((ui.getClass() == ActivityClass) || ui.HasExternalScreen())
+				return;
+
+			// If we want to chage the orientation, and the UI is running, we need to finish current activity first.
+			Log.d("AROS", "Orientation change needed, closing current activity");
+			ui.finish();
+			ui = null;
+		}
+
+		// If we have no interface, we create a new one, with requested orientation.
+		// One more effect of this two-step mechanism: if AROS is hidden in the background,
+		// but some program wants to open a screen, AROS will pop up.
+		Intent myIntent = new Intent(this, ActivityClass);
+
+		myIntent.setFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+		Log.d("AROS", "Starting up activity "+ ActivityClass);
+		startActivity(myIntent);
+	}
+
+	private void DoCommand(int cmd, int[] params)
+	{
 		switch (cmd)
 		{
 		case cmd_Query:
 			Log.d("AROS", "cmd_Query(" + params[0] + ")");
 
-			Server.ReplyCommand(cmd, DisplayWidth, DisplayHeight, TitlebarSize, Orientation);
+			Server.ReplyCommand(cmd, DisplayWidth, DisplayHeight, TitlebarSize, Orientation, PixelWidth, PixelHeight);
 			break;
 
 		case cmd_Show:
@@ -398,55 +449,13 @@ public class AROSBootstrap extends Application
 					Bitmap.Buffer = MapMemory(Bitmap.Address, Bitmap.BytesPerRow * Bitmap.Height);
 			}
 
-			switch (params[6])
-			{
-				// These two classes have their orientations locked in AndroidManifest.xml.
-				// This way we can prevent unwanted screen rotation. Since AROS currently has no rotation
-				// support, AROS programs can't re-layout them on the fly because of resolution change
-				// (x:y becoming y:x).
-			case Configuration.ORIENTATION_PORTRAIT:
-				ActivityClass = PortraitActivity.class;
-				break;
+			if (params[6] != Configuration.ORIENTATION_UNDEFINED)
+				ScreenOrientation = params[6];
+			SelectActivity();
 
-			case Configuration.ORIENTATION_LANDSCAPE:
-				ActivityClass = LandscapeActivity.class;
-				break;
-
-			default:
-				ActivityClass = null;
-				break;
-			}
-
-			if ((ui != null) && (ActivityClass != null) && (ui.getClass() != ActivityClass))
-			{
-				// If we want to chage the orientation, and the UI is running, we need to finish current activity first.
-				// Setting 'ui' to null wull automatically trigger the part below.
-				Log.d("AROS", "Orientation change needed, closing current activity");
-				ui.finish();
-				ui = null;
-			}
-
-			if (ui == null)
-			{
-				if (ActivityClass != null)
-				{
-					// If we have no interface, we create a new one, with requested orientation.
-					// One more effect of this two-step mechanism: if AROS is hidden in the background,
-					// but some program wants to open a screen, AROS will pop up.
-					Intent myIntent = new Intent(this, ActivityClass);
-
-					myIntent.setFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
-					Log.d("AROS", "Starting up activity "+ ActivityClass);
-					startActivity(myIntent);
-
-					// Activity will pick up our Bitmap when created
-				}
-			}
-			else
-			{
-				// Just signal the view to update
+			// Just signal the view to update. A new activity will pick up our Bitmap when created.
+			if (ui != null)
 				ui.Show(params[0], Bitmap);
-			}
 			Server.ReplyCommand(cmd);
 			break;
 

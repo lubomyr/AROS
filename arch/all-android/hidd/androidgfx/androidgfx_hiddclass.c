@@ -31,9 +31,53 @@
 
 #include "android_server.h"
 
+/*
+ * The application scales any screen to the size of the display and keeps its proportions, so we
+ * can offer whatever we want. Mode IDs are stored in preferences and depend on the position here,
+ * so new modes may be added only to the end.
+ */
+static const UWORD std_modes[][2] =
+{
+    {  640,  480 },
+    {  800,  600 },
+    { 1024,  768 },
+    { 1280,  720 },
+    { 1280,  800 },
+    { 1280, 1024 },
+    { 1920, 1080 }
+};
+
+#define NUM_STD_MODES   (sizeof(std_modes) / sizeof(std_modes[0]))
+
+/* Modes with proportions of the display. One AROS pixel takes 1, 1.5, 2, 2.5 or 3 real ones. */
+#define MIN_HALVES      2
+#define MAX_HALVES      6
+#define NUM_FINE_MODES  ((MAX_HALVES - MIN_HALVES + 1) * 2)
+
+#define NUM_EXTRA_MODES (NUM_STD_MODES + NUM_FINE_MODES)
+
+static void AddMode(struct TagItem *link, struct TagItem *tags, OOP_AttrBase *bases, ULONG width, ULONG height,
+    CONST_STRPTR descr)
+{
+    tags[0].ti_Tag  = bases[2] + aoHidd_Sync_HDisp;
+    tags[0].ti_Data = width;
+    tags[1].ti_Tag  = bases[2] + aoHidd_Sync_VDisp;
+    tags[1].ti_Data = height;
+    tags[2].ti_Tag  = bases[2] + aoHidd_Sync_Description;
+    tags[2].ti_Data = (IPTR)descr;
+    tags[3].ti_Tag  = TAG_DONE;
+
+    link->ti_Tag  = bases[6] + aoHidd_DMEnum_SyncTags;
+    link->ti_Data = (IPTR)tags;
+}
+
 OOP_Object *AGFXCl__Root__New(OOP_Class *cl, OOP_Object *o, struct pRoot_New *msg)
 {
     struct QueryRequest query;
+    struct TagItem extra_sync_tags[NUM_EXTRA_MODES][4];
+    struct TagItem extra_mode_tags[NUM_EXTRA_MODES + 1];
+    ULONG num_extra = 0;
+    ULONG longside, shortside, i;
 
     struct TagItem pftags[] =
     {
@@ -84,7 +128,7 @@ OOP_Object *AGFXCl__Root__New(OOP_Class *cl, OOP_Object *o, struct pRoot_New *ms
 #endif
         { aHidd_DMEnum_SyncTags , (IPTR)p_sync_tags     },
         { aHidd_DMEnum_SyncTags , (IPTR)l_sync_tags     },
-        { TAG_DONE              , 0UL                   }
+        { TAG_MORE              , (IPTR)extra_mode_tags }
     };
 
     struct TagItem mytags[] =
@@ -126,6 +170,29 @@ OOP_Object *AGFXCl__Root__New(OOP_Class *cl, OOP_Object *o, struct pRoot_New *ms
         p_sync_tags[0].ti_Data = query.height;
         p_sync_tags[1].ti_Data = query.width - query.titlebar;
     }
+
+    for (i = 0; i < NUM_STD_MODES; i++, num_extra++)
+        AddMode(&extra_mode_tags[num_extra], extra_sync_tags[num_extra], XSD(cl)->AttrBases,
+                std_modes[i][0], std_modes[i][1], "Android: %hx%v");
+
+    longside  = (query.pixelwidth > query.pixelheight) ? query.pixelwidth : query.pixelheight;
+    shortside = (query.pixelwidth > query.pixelheight) ? query.pixelheight : query.pixelwidth;
+
+    for (i = MIN_HALVES; i <= MAX_HALVES; i++)
+    {
+        /* The rest is coarser than the default mode */
+        if (query.pixelwidth * 2 / i <= query.width)
+            break;
+
+        AddMode(&extra_mode_tags[num_extra], extra_sync_tags[num_extra], XSD(cl)->AttrBases,
+                shortside * 2 / i, longside * 2 / i, "Android: %hx%v");
+        num_extra++;
+        AddMode(&extra_mode_tags[num_extra], extra_sync_tags[num_extra], XSD(cl)->AttrBases,
+                longside * 2 / i, shortside * 2 / i, "Android: %hx%v");
+        num_extra++;
+    }
+    extra_mode_tags[num_extra].ti_Tag  = TAG_DONE;
+    extra_mode_tags[num_extra].ti_Data = 0;
 
     /* Register gfxmodes */
     o = (OOP_Object *)OOP_DoSuperMethod(cl, o, (OOP_Msg)&mymsg);

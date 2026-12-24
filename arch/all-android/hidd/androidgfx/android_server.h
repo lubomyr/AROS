@@ -17,7 +17,7 @@
 #define STATUS_ACK	0
 #define STATUS_NAK	1
 
-#define PROTOCOL_VERSION 3	/* Current protocol version */
+#define PROTOCOL_VERSION 4	/* Current protocol version */
 
 /*
  * Display server data packets consist of ULONGs. This makes it simpler to parse them in Java code.
@@ -62,17 +62,19 @@ struct WaitRequest
 
 /* Partucilar forms of command requests */
 
-/* Query display size (v2) */
+/* Query display size (v4) */
 struct QueryRequest
 {
     struct WaitRequest req;		/* cmd_Query, 1				*/
     /* Request parameters */
     ULONG	       id;		/* Display ID, currently always zero	*/
-    /* Response data (16 bytes) */
+    /* Response data (24 bytes) */
     ULONG	       width;		/* Full display size			*/
     ULONG	       height;
     ULONG	       titlebar;	/* Android screenbar size		*/
     ULONG	       orientation;	/* Orientation in which size was taken	*/
+    ULONG	       pixelwidth;	/* Size in real pixels, the above one	*/
+    ULONG	       pixelheight;	/* is chosen to be comfortable		*/
 };
 
 /* Show a single bitmap on display (v2) */

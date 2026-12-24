@@ -6,15 +6,18 @@ import android.app.Dialog;
 import android.content.Context;
 import android.content.DialogInterface;
 import android.content.SharedPreferences;
+import android.content.res.Configuration;
 import android.graphics.Bitmap;
 import android.graphics.Canvas;
 import android.graphics.Paint;
 import android.graphics.Path;
 import android.graphics.Point;
+import android.hardware.display.DisplayManager;
 import android.media.AudioManager;
 import android.os.Bundle;
 import android.text.InputType;
 import android.util.Log;
+import android.view.Gravity;
 import android.view.Display;
 import android.view.InputDevice;
 import android.view.KeyCharacterMap;
@@ -29,6 +32,7 @@ import android.view.inputmethod.EditorInfo;
 import android.view.inputmethod.InputConnection;
 import android.view.inputmethod.InputMethodManager;
 import android.widget.RelativeLayout;
+import android.widget.TextView;
 import android.widget.Toast;
 
 import java.lang.String;
@@ -46,6 +50,18 @@ public class AROSActivity extends Activity
     private CharSequence errStr;
     private int alertCode;
     private DisplayView rootView;
+    private ExternalScreen external;
+    // Android allows only one window like this at a time, and another activity can still have it
+    private static AROSActivity externalOwner;
+    private int externalRetries;
+    private boolean externalPending;
+    private final Runnable retryExternal = new Runnable()
+    {
+    	public void run()
+    	{
+    		UpdateExternalScreen();
+    	}
+    };
 
     /** Called when the activity is first created. */
     @Override
@@ -75,9 +91,126 @@ public class AROSActivity extends Activity
     {
     	super.onResume();
 
+    	AROSBootstrap app = (AROSBootstrap)getApplication();
+
+    	if ((app.ui != this) && !isFinishing())
+    	{
+    		// Another activity was started over us and has gone
+    		app.ui = this;
+    		rootView.Show(app.Bitmap);
+    		UpdateExternalScreen();
+    	}
+
     	// The user is back from Android settings
     	if (((AROSBootstrap)getApplication()).AccessState == AROSBootstrap.ACCESS_SETTINGS)
     		StorageAccessDecided();
+    }
+
+    private final DisplayManager.DisplayListener displays = new DisplayManager.DisplayListener()
+    {
+    	public void onDisplayAdded(int id)
+    	{
+    		UpdateExternalScreen();
+    	}
+
+    	public void onDisplayRemoved(int id)
+    	{
+    		UpdateExternalScreen();
+    	}
+
+    	public void onDisplayChanged(int id)
+    	{
+    		UpdateExternalScreen();
+    	}
+    };
+
+    @Override
+    public void onStart()
+    {
+    	super.onStart();
+    	((DisplayManager)getSystemService(DISPLAY_SERVICE)).registerDisplayListener(displays, null);
+    	UpdateExternalScreen();
+    }
+
+    @Override
+    public void onStop()
+    {
+    	((DisplayManager)getSystemService(DISPLAY_SERVICE)).unregisterDisplayListener(displays);
+    	CloseExternalScreen();
+    	super.onStop();
+    }
+
+    private void CloseExternalScreen()
+    {
+    	rootView.removeCallbacks(retryExternal);
+    	externalPending = false;
+    	if (external != null)
+    	{
+    		external.dismiss();
+    		external = null;
+    	}
+    	if (externalOwner == this)
+    		externalOwner = null;
+    	rootView.SetExternal(null, null);
+    }
+
+    // Moves AROS to an external display if there's one, or back
+    public void UpdateExternalScreen()
+    {
+    	AROSBootstrap app = (AROSBootstrap)getApplication();
+
+    	if (isFinishing() || (app.ui != this))
+    		return;
+
+    	Display d = ExternalScreen.Find(this, getWindowManager().getDefaultDisplay().getDisplayId());
+
+    	if ((external != null) && external.isShowing() && (d != null) && (external.getDisplay().getDisplayId() == d.getDisplayId()))
+    		return;
+
+    	CloseExternalScreen();
+    	if (d != null)
+    	{
+    		if (externalOwner != null)
+    			externalOwner.CloseExternalScreen();
+
+    		ExternalScreen s = new ExternalScreen(this, d, app, rootView);
+
+    		try
+    		{
+    			s.show();
+    			external = s;
+    			externalOwner = this;
+    			externalRetries = 0;
+    			rootView.SetExternal(s.Picture, d.getName());
+    			Log.d("AROS.UI", "Using external display " + d.getName());
+    			return;
+    		}
+    		catch (WindowManager.InvalidDisplayException e)
+    		{
+    			// It has been disconnected right now, or isn't ready yet
+    			Log.d("AROS.UI", "External display is not available");
+    			if (externalRetries < 5)
+    			{
+    				externalRetries++;
+    				externalPending = true;
+    				rootView.postDelayed(retryExternal, 500);
+    				return;
+    			}
+    		}
+    	}
+    	externalRetries = 0;
+    	// The device could be held in a different way while AROS was on the external display
+    	app.SelectActivity();
+    }
+
+    public boolean HasExternalScreen()
+    {
+    	return (external != null) || externalPending;
+    }
+
+    public void MeasureScreen()
+    {
+    	rootView.MeasureScreen();
     }
 
     private void StorageAccessDecided()
@@ -247,6 +380,10 @@ class DisplayView extends RelativeLayout
 {
 	private AROSBootstrap main;
 	private BitmapView bitmap;
+	// AROS screen on an external display. Our own one is a touchpad then.
+	private BitmapView external;
+	private TextView externalText;
+	private ScreenFit fit = new ScreenFit();
 	private KeyboardButton keyboard;
 	private PointerModeButton pointerMode;
 	private boolean relative;
@@ -285,6 +422,14 @@ class DisplayView extends RelativeLayout
 		bitmap = new BitmapView(context, app);
 		addView(bitmap);
 
+		externalText = new TextView(context);
+		externalText.setGravity(Gravity.CENTER);
+		externalText.setTextColor(0xFF808080);
+		externalText.setBackgroundColor(0xFF000000);
+		externalText.setVisibility(View.GONE);
+		addView(externalText, new RelativeLayout.LayoutParams(RelativeLayout.LayoutParams.MATCH_PARENT,
+															  RelativeLayout.LayoutParams.MATCH_PARENT));
+
 		// Bottom left corner is the only one where AROS screens and windows have no gadgets
 		keyboard = new KeyboardButton(context);
 		keyboard.setOnClickListener(new View.OnClickListener()
@@ -309,10 +454,24 @@ class DisplayView extends RelativeLayout
 		{
 			public void onClick(View v)
 			{
+				if (external != null)
+				{
+					// It's always a touchpad now
+					AskExternalMode();
+					return;
+				}
 				SetRelative(!relative);
 				GetSettings().edit().putBoolean(RELATIVE_POINTER, relative).apply();
 				Toast.makeText(getContext(), relative ? R.string.pointer_relative : R.string.pointer_absolute,
 							   Toast.LENGTH_SHORT).show();
+			}
+		});
+		pointerMode.setOnLongClickListener(new View.OnLongClickListener()
+		{
+			public boolean onLongClick(View v)
+			{
+				AskExternalMode();
+				return true;
 			}
 		});
 		AddButton(pointerMode, 1);
@@ -353,6 +512,7 @@ class DisplayView extends RelativeLayout
 		PointerIcon none = PointerIcon.getSystemIcon(context, PointerIcon.TYPE_NULL);
 		setPointerIcon(none);
 		bitmap.setPointerIcon(none);
+		externalText.setPointerIcon(none);
 
 		setId(0);
 		setFocusable(true);
@@ -392,21 +552,85 @@ class DisplayView extends RelativeLayout
 			}).show();
 	}
 
+	private void AskExternalMode()
+	{
+		new AlertDialog.Builder(getContext()).setTitle(R.string.external_title)
+			.setSingleChoiceItems(R.array.external_modes, GetSettings().getBoolean(ExternalScreen.SETTING, false) ? 1 : 0,
+								  new DialogInterface.OnClickListener()
+			{
+				public void onClick(DialogInterface dialog, int which)
+				{
+					GetSettings().edit().putBoolean(ExternalScreen.SETTING, which == 1).apply();
+					dialog.dismiss();
+					if (main.ui != null)
+						main.ui.UpdateExternalScreen();
+				}
+			}).show();
+	}
+
 	private void SetRelative(boolean on)
 	{
 		relative = on;
+		UpdatePointerMode();
+	}
+
+	private void UpdatePointerMode()
+	{
+		boolean on = relative || (external != null);
+
 		pointer.SetRelative(on);
 		pointerMode.SetRelative(on);
 	}
 
+	// Called with null when AROS returns to this screen
+	public void SetExternal(BitmapView view, String name)
+	{
+		if (view == external)
+			return;
+
+		external = view;
+		if (view != null)
+		{
+			externalText.setText(getContext().getString(R.string.external_text, name));
+			view.setPointerIcon(PointerIcon.getSystemIcon(getContext(), PointerIcon.TYPE_NULL));
+			view.setOnTouchListener(new View.OnTouchListener()
+			{
+				public boolean onTouch(View v, MotionEvent e)
+				{
+					if (IsMouse(e))
+						HandleMouse(e, v);
+					else
+						HandleTouch(e);
+					return true;
+				}
+			});
+			view.setOnGenericMotionListener(new View.OnGenericMotionListener()
+			{
+				public boolean onGenericMotion(View v, MotionEvent e)
+				{
+					if (!IsMouse(e))
+						return false;
+					HandleMouseMotion(e, v);
+					return true;
+				}
+			});
+		}
+		externalText.setVisibility((view != null) ? View.VISIBLE : View.GONE);
+		// While external display was in use, this view received no updates
+		bitmap.Show((view != null) ? null : main.Bitmap);
+		// The device must not turn off together with AROS while it isn't touched
+		setKeepScreenOn(view != null);
+		UpdatePointerMode();
+	}
+
 	public void Show(BitmapData data)
 	{
-		bitmap.Show(data);
+		GetBitmap(0).Show(data);
 	}
 
 	public BitmapView GetBitmap(int id)
 	{
-		return bitmap;
+		return (external != null) ? external : bitmap;
 	}
 
 	@Override
@@ -424,7 +648,7 @@ class DisplayView extends RelativeLayout
 
 	public void MeasureScreen()
 	{
-		// We get here only once, before AROS is booted up.
+		// We get here before AROS is booted up.
 		// Here we need to detect three constants:
 		// - Total screen width
 		// - Total screen height
@@ -433,24 +657,31 @@ class DisplayView extends RelativeLayout
 		// and landscape variants. This allows us to represent two orientations as two different
 		// screenmodes
 		WindowManager wm = (WindowManager)getContext().getSystemService(Context.WINDOW_SERVICE);
-		Display d = wm.getDefaultDisplay(); 
+		Display own = wm.getDefaultDisplay();
+		Display d = ExternalScreen.Find(getContext(), own.getDisplayId());
 		Point size = new Point();
+
+		if (d == null)
+			d = own;
 
 		d.getRealSize(size);
 
 		// AROS has no notion of high density displays, so enlarge its pixels.
 		// Its interface needs approximately 500 pixels in the smaller direction.
-		main.Scale = Math.max(1, Math.min(size.x, size.y) / 500);
+		// This is only the default, other screen modes are available in AROS.
+		int scale = Math.max(1, Math.min(size.x, size.y) / 500);
 
-		int displayWidth  = size.x / main.Scale;
-		int displayHeight = size.y / main.Scale;
-		int o = getResources().getConfiguration().orientation;
+		int displayWidth  = size.x / scale;
+		int displayHeight = size.y / scale;
+		int o = (size.x > size.y) ? Configuration.ORIENTATION_LANDSCAPE : Configuration.ORIENTATION_PORTRAIT;
 
 		// System bars are hidden
 		main.TitlebarSize  = 0;
 		main.DisplayWidth  = displayWidth;
 		main.DisplayHeight = displayHeight;
 		main.Orientation   = o;
+		main.PixelWidth    = size.x;
+		main.PixelHeight   = size.y;
 
 		Log.d("AROS.Boot", "Screen size: " + displayWidth + "x" + displayHeight +
 			  ", Titlebar size: "+ main.TitlebarSize + ", Orientation: " + o);
@@ -478,8 +709,21 @@ class DisplayView extends RelativeLayout
 		return e.isFromSource(InputDevice.SOURCE_MOUSE);
 	}
 
-	private void HandleMouse(MotionEvent e)
+	// Finds out where AROS screen is in the given view
+	private void UpdateFit(View v)
 	{
+		BitmapData bm = main.Bitmap;
+
+		if (bm != null)
+			fit.Set(v.getWidth(), v.getHeight(), bm.Width, bm.Height);
+		else
+			fit.Set(v.getWidth(), v.getHeight(), main.DisplayWidth, main.DisplayHeight);
+	}
+
+	private void HandleMouse(MotionEvent e, View v)
+	{
+		UpdateFit(v);
+
 		int buttons = e.getButtonState();
 		int action  = e.getActionMasked();
 
@@ -489,8 +733,17 @@ class DisplayView extends RelativeLayout
 		if (action == MotionEvent.ACTION_CANCEL)
 			buttons = 0;
 
-		mouseX = (int)e.getX() / main.Scale;
-		mouseY = (int)e.getY() / main.Scale;
+		if ((external != null) && (v == this))
+		{
+			// Proportions of the two screens are different, but the whole AROS screen has to be reachable
+			mouseX = Math.max(0, Math.min(fit.Width  - 1, (int)(e.getX() * fit.Width  / Math.max(1, getWidth()))));
+			mouseY = Math.max(0, Math.min(fit.Height - 1, (int)(e.getY() * fit.Height / Math.max(1, getHeight()))));
+		}
+		else
+		{
+			mouseX = (int)fit.X(e.getX());
+			mouseY = (int)fit.Y(e.getY());
+		}
 		mouseButtons = buttons;
 		pointer.Mouse(mouseX, mouseY, mouseButtons | mouseKeys);
 	}
@@ -500,19 +753,29 @@ class DisplayView extends RelativeLayout
 	{
 		if (IsMouse(e))
 		{
-			HandleMouse(e);
+			HandleMouse(e, this);
 			return true;
 		}
+		HandleTouch(e);
+		return true;
+	}
 
-		float x = e.getX() / main.Scale;
-		float y = e.getY() / main.Scale;
+	private void HandleTouch(MotionEvent e)
+	{
+		boolean touchpad = relative || (external != null);
+
+		UpdateFit(this);
+
+		// The whole surface works as a touchpad, also where there's no picture
+		float x = touchpad ? e.getX() / fit.Scale : fit.X(e.getX());
+		float y = touchpad ? e.getY() / fit.Scale : fit.Y(e.getY());
 
 		switch (e.getActionMasked())
 		{
 		case MotionEvent.ACTION_DOWN:
-			pointer.Slop = ViewConfiguration.get(getContext()).getScaledTouchSlop() / main.Scale;
-			pointer.Width  = main.DisplayWidth;
-			pointer.Height = main.DisplayHeight;
+			pointer.Slop = (int)(ViewConfiguration.get(getContext()).getScaledTouchSlop() / fit.Scale);
+			pointer.Width  = fit.Width;
+			pointer.Height = fit.Height;
 			pointer.FirstFinger(x, y);
 			break;
 
@@ -536,8 +799,6 @@ class DisplayView extends RelativeLayout
 			pointer.Cancel();
 			break;
 		}
-
-		return true;
 	}
 
 	// Mouse movement without buttons, additional buttons and the wheel
@@ -547,15 +808,21 @@ class DisplayView extends RelativeLayout
 		if (!IsMouse(e))
 			return super.dispatchGenericMotionEvent(e);
 
-		if (e.getActionMasked() == MotionEvent.ACTION_SCROLL)
-			pointer.Wheel(e.getAxisValue(MotionEvent.AXIS_HSCROLL), -e.getAxisValue(MotionEvent.AXIS_VSCROLL));
-		else if ((e.getActionMasked() == MotionEvent.ACTION_BUTTON_PRESS) && (mouseButtons == 0) &&
+		if ((e.getActionMasked() == MotionEvent.ACTION_BUTTON_PRESS) && (mouseButtons == 0) &&
 				 (keyboard.Contains(e.getX(), e.getY()) || pointerMode.Contains(e.getX(), e.getY())))
 			// Our button has been clicked, AROS must not see this
 			return true;
-		else
-			HandleMouse(e);
+
+		HandleMouseMotion(e, this);
 		return true;
+	}
+
+	private void HandleMouseMotion(MotionEvent e, View v)
+	{
+		if (e.getActionMasked() == MotionEvent.ACTION_SCROLL)
+			pointer.Wheel(e.getAxisValue(MotionEvent.AXIS_HSCROLL), -e.getAxisValue(MotionEvent.AXIS_VSCROLL));
+		else
+			HandleMouse(e, v);
 	}
 
 	// Some devices report the right mouse button as "Back" key
@@ -887,6 +1154,8 @@ class BitmapView extends View
 	private AROSBootstrap main;
 	private Bitmap pixbuf = null;
 	private Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
+	private Paint smooth = new Paint(Paint.FILTER_BITMAP_FLAG);
+	private ScreenFit fit = new ScreenFit();
 
 	public BitmapView(Context context, AROSBootstrap app)
 	{
@@ -936,6 +1205,8 @@ class BitmapView extends View
 			// This causes bad visual effect (black screen flashes for a moment.
 			// Here we instantly get initial contents to prevent this.
 			main.UpdateBitmap(pixbuf, bm, 0, 0, bm.Width, bm.Height);
+			// The same bitmap can move from one display to another, then AROS has nothing to update
+			invalidate();
 		}
 	}
 
@@ -980,8 +1251,11 @@ class BitmapView extends View
 		}
 		else
 		{
-			c.scale(main.Scale, main.Scale);
-			c.drawBitmap(pixbuf, 0, 0, null);
+			fit.Set(getWidth(), getHeight(), pixbuf.getWidth(), pixbuf.getHeight());
+			c.drawColor(0xFF000000);
+			c.translate(fit.Left, fit.Top);
+			c.scale(fit.Scale, fit.Scale);
+			c.drawBitmap(pixbuf, 0, 0, fit.Whole ? null : smooth);
 		}
 	}
 }

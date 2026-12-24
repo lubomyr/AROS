@@ -17,6 +17,7 @@
                  android:theme="@style/AROS" android:allowBackup="false" android:requestLegacyExternalStorage="true" android:extractNativeLibs="true"
                  android:resizeableActivity="false" android:allowNativeHeapPointerTagging="false">
         <activity android:name="AROSActivity" android:exported="true"
+                  android:windowSoftInputMode="adjustNothing"
                   android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboard|keyboardHidden|navigation|uiMode|density">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN"></action>
@@ -24,8 +25,10 @@
             </intent-filter>
         </activity>
         <activity android:screenOrientation="portrait" android:name="PortraitActivity" android:exported="false"
+                  android:windowSoftInputMode="adjustNothing"
                   android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboard|keyboardHidden|navigation|uiMode|density"></activity>
         <activity android:screenOrientation="landscape" android:name="LandscapeActivity" android:exported="false"
+                  android:windowSoftInputMode="adjustNothing"
                   android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboard|keyboardHidden|navigation|uiMode|density"></activity>
     </application>
 </manifest>

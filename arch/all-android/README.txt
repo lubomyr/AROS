@@ -130,6 +130,15 @@ slide a finger to move the pointer, tap to click where the pointer is, tap and t
 fingers are the right button here too. The choice is remembered.
  A real mouse is supported with three buttons and a wheel, and doesn't depend on this mode.
 
+ Besides the default screen mode, ScreenMode preferences offer common sizes from 640x480 to 1920x1080 and finer modes with
+proportions of the display, up to its full resolution. The picture is enlarged or reduced to fit the display and always
+keeps its proportions, the rest stays black. It's sharpest when one AROS pixel takes a whole number of real ones.
+
+ If an external display is connected, either with a cable or wirelessly, AROS moves there, and the device's own screen
+becomes a touchpad. This works at any time, but the default screen mode is chosen for the external display only if it is
+connected before AROS starts or reboots. A long press on the pointer mode button allows to choose the same picture on
+both screens instead.
+
  Sound works via android.audio AHI driver. AROS process has no access to Android services, so the driver sends data to
 the application through a pipe, and the application plays it. Recording is not supported.
 
