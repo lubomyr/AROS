@@ -30,6 +30,13 @@ void ScreenModePrefs_Handler(STRPTR filename)
     D(bug("In IPrefs:ScreenModePrefs_Handler\n"));
     D(bug("filename=%s\n",filename));
 
+    /*
+     * The preferences program saves the file and then closes its window. The screen can't be
+     * reopened while the window is there, so let it go instead of asking the user to close it.
+     */
+    if (((struct IntuitionBase *)IntuitionBase)->FirstScreen)
+        Delay(25);
+
     iff = CreateIFF(filename, stopchunks, 1);
     
     if (iff) {
