@@ -8,11 +8,15 @@
 #include <proto/exec.h>
 #include <proto/intuition.h>
 #include <proto/utility.h>
+#include <proto/graphics.h>
+#include <proto/alib.h>
 
 #include <intuition/intuition.h>
 #include <intuition/classes.h>
 #include <intuition/gadgetclass.h>
 #include <gadgets/layout.h>
+
+#include <string.h>
 
 #include "layout_intern.h"
 
@@ -178,10 +182,30 @@
 
     if (gadget && limits)
     {
+        struct RastPort rp;
+        struct gpDomain gpd;
+
         limits->MinWidth  = 100;
         limits->MinHeight = 50;
         limits->MaxWidth  = 0xFFFF;
         limits->MaxHeight = 0xFFFF;
+
+        InitRastPort(&rp);
+        if (!font && screen)
+            font = screen->RastPort.Font;
+        if (font)
+            SetFont(&rp, font);
+
+        memset(&gpd, 0, sizeof(gpd));
+        gpd.MethodID  = GM_DOMAIN;
+        gpd.gpd_RPort = &rp;
+        gpd.gpd_Which = GDOMAIN_MINIMUM;
+        if (DoMethodA((Object *)gadget, (Msg)&gpd))
+        {
+            limits->MinWidth  = gpd.gpd_Domain.Width;
+            limits->MinHeight = gpd.gpd_Domain.Height;
+        }
+        DeinitRastPort(&rp);
     }
 
     AROS_LIBFUNC_EXIT
