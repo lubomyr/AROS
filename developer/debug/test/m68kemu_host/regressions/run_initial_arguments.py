@@ -63,10 +63,10 @@ def prepare(source, output):
              'M68K_SIZEOF_PROCESS', 'M68K_SIZEOF_CLI', 'M68K_PR_CLI',
              'M68K_CLI_DEFAULTSTACK', 'M68K_CLI_MODULE', 'M68K_CLI_COMMANDNAME',
              'M68K_PR_WINDOWPTR', 'M68K_PR_ARGUMENTS', 'M68K_PR_CIS', 'M68K_PR_COS',
-             'M68K_PR_MSGPORT', 'M68K_EXECBASE_THISTASK',
+             'M68K_PR_MSGPORT', 'M68K_PR_SEGLIST', 'M68K_EXECBASE_THISTASK',
              'NP_Dummy', 'NP_Entry', 'NP_Name', 'NP_Synchronous', 'NP_UserData',
              'NP_FreeSeglist', 'NP_Input', 'NP_Arguments', 'NP_CloseInput', 'NP_Output',
-             'NP_CloseOutput', 'NP_Error', 'NP_CloseError', 'NP_CurrentDir', 'NP_HomeDir',
+             'NP_CloseOutput', 'NP_Error', 'NP_CloseError', 'NP_CurrentDir', 'NP_HomeDir', 'NP_StackSize', 'M68KEMU_NATIVE_STACK',
              'NP_Cli', 'TAG_USER', 'TAG_DONE', 'TAG_IGNORE', 'NT_PROCESS',
              'MEMB_CLEAR', 'MEMF_CLEAR')
     constants = []
@@ -90,6 +90,7 @@ def prepare(source, output):
     )))
     (output / 'constants.inc').write_text('\n'.join(constants) + '\n')
     (output / 'file-record.inc').write_text(file_record(header))
+    (output / 'seglist.inc').write_text(extract_function(shadow, 'm68k_process_seglist'))
     has_helper = bool(re.search(r'^void m68k_process_streams\(', shadow.read_text(), re.M))
     handles = ['m68k_bptr_out', 'm68k_bptr_in']
     if 'ULONG m68k_fh_stream(' in runtime.read_text():

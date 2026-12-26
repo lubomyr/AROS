@@ -60,7 +60,7 @@ def run(args, output):
 
     defs = [extract_define(boopsi, n, 'm68kemu_boopsi.c')
             for n in ('SHADOW_BCLASS', 'O_BODY', 'CL_SIZE', 'CL_ENTRY', 'CL_ID')]
-    names = ['native_to_m68k', 'class_slot', 'class_room', 'class_drop', 'class_rec',
+    names = ['native_to_m68k', 'class_slot', 'class_room', 'class_drop', 'class_rec', 'class_named',
              'class_body', 'm68k_class_of', 'm68k_MakeClass', 'm68k_FreeClass']
     if re.search(r'\bmirror_free\s*\(', boopsi):
         names.insert(names.index('class_body'), 'mirror_free')   # class_body calls it where it exists

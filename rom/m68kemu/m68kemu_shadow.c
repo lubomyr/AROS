@@ -510,6 +510,43 @@ ULONG m68k_layerinfo_out(struct M68KEmuContext *ctx, struct Layer_Info *li)
     return m68k_native_out(ctx, li);
 }
 
+/* pr_SegList of the program's own process: a BPTR to a table of segment
+   lists, the program's in the fourth long. Started from an icon there is no
+   CLI to find the code by, and programs that look at their own (IBrowse sums
+   it up) go through this table. */
+void m68k_process_seglist(struct M68KEmuContext *ctx, ULONG mproc, struct Task *task)
+{
+    ULONG tab;
+
+    /* emu_task is not known yet while the ExecBase is set up, by this process */
+    if ((ctx->emu_task && task != ctx->emu_task) || task->tc_Node.ln_Type != NT_PROCESS || !ctx->seg_start ||
+        !(tab = M68KEmu_HeapAlloc(ctx, 5 * 4, MEMF_CLEAR)))
+        return;
+    m68k_write32(ctx, tab, 4);
+    m68k_write32(ctx, tab + 3 * 4, (ctx->seg_start - 4) >> 2);
+    m68k_write32(ctx, mproc + M68K_PR_SEGLIST, tab >> 2);
+}
+
+/* A layer's bounds and its ClipRect list, which programs only read: MUI
+   draws an object where a ClipRect shows it. It is told of one ClipRect, all
+   of the layer: native drawing clips to what is visible. The ClipRect lies
+   behind the layer's shadow (M68K_SIZEOF_CLIPRECT). */
+void m68k_layer_bounds(struct M68KEmuContext *ctx, ULONG ml, struct Layer *l)
+{
+    ULONG cr = ml + M68K_SIZEOF_LAYER_SHADOW;
+    const WORD b[4] = { l->bounds.MinX, l->bounds.MinY, l->bounds.MaxX, l->bounds.MaxY };
+
+    memset(ctx->mem + cr, 0, M68K_SIZEOF_CLIPRECT);
+    for (int i = 0; i < 4; i++)
+    {
+        m68k_write16(ctx, ml + M68K_LAYER_BOUNDS + 2 * i, (UWORD)b[i]);
+        m68k_write16(ctx, cr + 16 + 2 * i, (UWORD)b[i]);
+    }
+    m68k_write32(ctx, ml + 8, cr);
+    /* a program looks for LAYERREFRESH here before it calls BeginRefresh() */
+    m68k_write16(ctx, ml + M68K_LAYER_FLAGS, l->Flags);
+}
+
 /* A layer the program made or was given: its bounds and its RastPort, which
    programs draw through. The RastPort of a window's layer is the one the
    program has already. */
@@ -519,10 +556,7 @@ static void m68k_layer_extras(struct M68KEmuContext *ctx, ULONG ml, struct Layer
 
     m68k_write32(ctx, ml + M68K_LAYER_RP, mrp);
     m68k_write32(ctx, ml + M68K_LAYER_LAYERINFO, m68k_layerinfo_out(ctx, l->LayerInfo));
-    m68k_write16(ctx, ml + M68K_LAYER_BOUNDS + 0, (UWORD)l->bounds.MinX);
-    m68k_write16(ctx, ml + M68K_LAYER_BOUNDS + 2, (UWORD)l->bounds.MinY);
-    m68k_write16(ctx, ml + M68K_LAYER_BOUNDS + 4, (UWORD)l->bounds.MaxX);
-    m68k_write16(ctx, ml + M68K_LAYER_BOUNDS + 6, (UWORD)l->bounds.MaxY);
+    m68k_layer_bounds(ctx, ml, l);
     if (owned)
         m68k_write32(ctx, mrp + M68K_RP_LAYER, ml);
 }
@@ -753,6 +787,13 @@ static void m68k_textfont_extras(struct M68KEmuContext *ctx, ULONG mf, struct Te
     m68k_write32(ctx, mf + 48, tf->tf_CharKern ? blk + kern : 0);
 }
 
+/* what a shadow takes in the program's memory: a layer has its ClipRect behind it */
+static ULONG shadow_alloc_size(const struct M68KStructLayout *layout)
+{
+    return layout->shadow_type == shadow_find_layout("Layer")->shadow_type ?
+           M68K_SIZEOF_LAYER_SHADOW + M68K_SIZEOF_CLIPRECT : layout->m68k_size;
+}
+
 /* One shadow per native structure: a program that asks again (every
    LockPubScreen) gets the same one, brought up to date. */
 ULONG shadow_create(struct M68KEmuContext *ctx,
@@ -770,11 +811,13 @@ ULONG shadow_create(struct M68KEmuContext *ctx,
             { m = ctx->shadow_map[i].m68k_addr; break; }
     if (!m)
     {
-        if (!(m = M68KEmu_HeapAlloc(ctx, layout->m68k_size, 0)))
+        ULONG size = shadow_alloc_size(layout);
+
+        if (!(m = M68KEmu_HeapAlloc(ctx, size, 0)))
             return 0;
-        memset(ctx->mem + m, 0, layout->m68k_size);
+        memset(ctx->mem + m, 0, size);
         if (!shadow_register(ctx, m, native, layout->shadow_type)) {
-            M68KEmu_HeapFree(ctx, m, layout->m68k_size);
+            M68KEmu_HeapFree(ctx, m, size);
             return 0;
         }
         if (!strcmp(layout->name, "Task") || !strcmp(layout->name, "Process"))
@@ -806,6 +849,14 @@ ULONG shadow_create(struct M68KEmuContext *ctx,
         m68k_textfont_extras(ctx, m, (struct TextFont *)native);
     else if (!strcmp(layout->name, "Layer"))
         m68k_layer_extras(ctx, m, (struct Layer *)native);
+    else if (!strcmp(layout->name, "MsgPort"))
+    {
+        /* the program compares mp_SigTask of its ports with FindTask(NULL) */
+        struct MsgPort *port = native;
+
+        if ((port->mp_Flags & PF_ACTION) == PA_SIGNAL && port->mp_SigTask == FindTask(NULL))
+            m68k_write32(ctx, m + 16, m68k_process_of(ctx, port->mp_SigTask));
+    }
     return m;
 }
 
@@ -824,9 +875,14 @@ void shadow_destroy(struct M68KEmuContext *ctx,
                     ULONG m68k_addr)
 {
     if (layout && !strcmp(layout->name, "Screen"))
-        shadow_remove(ctx, m68k_addr + M68K_SCR_LAYERINFO);   /* its embedded Layer_Info entry */
+    {
+        /* the entries of the structures embedded in it */
+        shadow_remove(ctx, m68k_addr + M68K_SCR_LAYERINFO);
+        shadow_remove(ctx, m68k_addr + M68K_SCR_VIEWPORT);
+        shadow_remove(ctx, m68k_addr + M68K_SCR_RASTPORT);
+    }
     shadow_remove(ctx, m68k_addr);
-    M68KEmu_HeapFree(ctx, m68k_addr, layout->m68k_size);
+    M68KEmu_HeapFree(ctx, m68k_addr, shadow_alloc_size(layout));
 }
 
 /* True when m68k_addr is an embedded Process->pr_MsgPort registered inside a
@@ -1463,6 +1519,7 @@ ULONG shadow_init_execbase(struct M68KEmuContext *ctx, ULONG m68k_base, void *na
         }
         if (m68k_proc)
         {
+            memset(ctx->mem + m68k_proc, 0, M68K_SIZEOF_PROCESS);
             shadow_sync(ctx, tl, m68k_proc, task);
             /* tc_TrapAlloc, tc_TrapAble, tc_TrapData, tc_TrapCode and
                tc_UserData are the program's own and no layout row writes
@@ -1510,6 +1567,7 @@ ULONG shadow_init_execbase(struct M68KEmuContext *ctx, ULONG m68k_base, void *na
                 m68k_process_windowptr(ctx, m68k_proc, proc);
                 ctx->m68k_proc = m68k_proc;
                 m68k_process_port(ctx, m68k_proc, task);
+                m68k_process_seglist(ctx, m68k_proc, task);
                 /* pr_Arguments (offset 204) */
                 if (ctx->m68k_argptr)
                     m68k_write32(ctx, m68k_proc + M68K_PR_ARGUMENTS, ctx->m68k_argptr);

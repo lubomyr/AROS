@@ -299,6 +299,8 @@ static void m68k_task_stack(struct M68KEmuContext *ctx, ULONG m68k, struct Task 
 { (void)ctx; (void)m68k; (void)task; }
 static void m68k_process_port(struct M68KEmuContext *ctx, ULONG mproc, struct Task *task)
 { (void)ctx; (void)mproc; (void)task; }
+static void m68k_process_seglist(struct M68KEmuContext *ctx, ULONG mproc, struct Task *task)
+{ (void)ctx; (void)mproc; (void)task; }
 static void m68k_process_windowptr(struct M68KEmuContext *ctx, ULONG mproc, struct Process *proc)
 { (void)ctx; (void)mproc; (void)proc; }
 static struct Task *FindTask(CONST_STRPTR name) { (void)name; return g_current_task; }

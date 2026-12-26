@@ -154,6 +154,21 @@ static struct M68KClassRec *class_rec(struct M68KEmuContext *ctx, Class *cl)
     return NULL;
 }
 
+/* The class a name stands for: the program's own class first. Every program
+   has its own copy of a 68k library such as MUI, and each copy makes the
+   library's public classes; the name can be in use for another program's. */
+static Class *class_named(struct M68KEmuContext *ctx, const char *id)
+{
+    for (UWORD i = 0; id && i < ctx->num_m68kclasses; i++)
+    {
+        struct M68KClassRec *r = class_slot(ctx, i);
+
+        if (r->local && r->id && !strcmp(r->id, id))
+            return r->native;
+    }
+    return id ? FindClass((ClassID)id) : NULL;
+}
+
 /* rootclass keeps no instance data and is no gadget: a 68k class built
    directly on it finds its own data at offset 0 of the object, as on the
    Amiga (a 68k root that allocates its objects itself sizes them so), and
@@ -1376,6 +1391,29 @@ static IPTR do_method(struct M68KEmuContext *ctx, ULONG mo, Object *o, ULONG mms
         break;
     case DTM_PROCLAYOUT:
         return dt_proclayout(ctx, mo, o, mmsg, NULL, NULL) ? 1 : 0;
+    case PDTM_READPIXELARRAY:
+    {
+        /* { MethodID, data, format, bytes per row, left, top, width, height };
+           the largest pixels, ARGB, have four bytes */
+        struct pdtBlitPixelArray m;
+        ULONG mdata = m68k_read32(ctx, mmsg + 4);
+        UQUAD size;
+
+        m.MethodID          = id;
+        m.pbpa_PixelFormat  = m68k_read32(ctx, mmsg + 8);
+        m.pbpa_PixelArrayMod = m68k_read32(ctx, mmsg + 12);
+        m.pbpa_Left         = m68k_read32(ctx, mmsg + 16);
+        m.pbpa_Top          = m68k_read32(ctx, mmsg + 20);
+        m.pbpa_Width        = m68k_read32(ctx, mmsg + 24);
+        m.pbpa_Height       = m68k_read32(ctx, mmsg + 28);
+        if (!mdata || !m.pbpa_Width || !m.pbpa_Height || m.pbpa_Width > 0x7FFF || m.pbpa_Height > 0x7FFF)
+            return 0;
+        size = (UQUAD)m.pbpa_PixelArrayMod * (m.pbpa_Height - 1) + m.pbpa_Width * 4;
+        if (size > ctx->mem_size || !m68k_in_mem(ctx, mdata, (ULONG)size))
+            return 0;
+        m.pbpa_PixelData = ctx->mem + mdata;
+        return DoMethodA(o, (Msg)&m) ? 1 : 0;
+    }
     case RM_OPENREQ:
     {
         /* { MethodID, tags, window, screen }: the program's other tasks run on
@@ -1479,6 +1517,171 @@ static IPTR do_method(struct M68KEmuContext *ctx, ULONG mo, Object *o, ULONG mms
     return (IPTR)value_to_m68k(ctx, r);
 }
 
+/* ---------------------------------------------------------------------- */
+/* classes built by 68k code itself                                        */
+/*
+   MUI fills in IClass structures in its own memory and never calls
+   MakeClass(). Such classes and their objects are the program's alone:
+   intuition functions called on them run the class's dispatcher in 68k
+   code, as intuition does on the Amiga. That code is a stub the function
+   continues in, not a nested call: MUI makes and disposes its objects
+   recursively, deeper than nested CPUs go. The chain ends in the stand-in
+   for rootclass, which allocates and frees the objects (own_root_method).
+*/
+#define CL_SUPER      24
+#define CL_INSTOFFSET 32
+#define CL_INSTSIZE   34
+
+/* a class structure in the program's memory that the bridge did not make,
+   with only 68k classes up to rootclass */
+static BOOL own_class(struct M68KEmuContext *ctx, ULONG mc)
+{
+    for (int hops = 0; hops < 64; hops++)
+    {
+        Class *cl;
+        ULONG entry;
+
+        if (!mc || (mc & 1) || !m68k_in_mem(ctx, mc, CL_SIZE))
+            return FALSE;
+        if ((cl = (Class *)shadow_typed(ctx, mc, SHADOW_BCLASS)))
+            return hops && mirror_free(native_base(ctx, cl));
+        entry = m68k_read32(ctx, mc + CL_ENTRY);
+        if (!entry || (entry & 1) || !m68k_in_mem(ctx, entry, 2) || shadow_lookup(ctx, mc))
+            return FALSE;
+        if (!(mc = m68k_read32(ctx, mc + CL_SUPER)))
+            return TRUE;    /* its own root */
+    }
+    return FALSE;
+}
+
+static BOOL own_object(struct M68KEmuContext *ctx, ULONG mo)
+{
+    return mo >= O_HEADER && !(mo & 1) && m68k_in_mem(ctx, mo - O_HEADER, O_HEADER) &&
+           own_class(ctx, m68k_read32(ctx, mo - 4));
+}
+
+enum { OWN_NEW = 0, OWN_DISPOSE = 32, OWN_SET = 56, OWN_GET = 86 };
+
+/* continue the intuition call, with its registers, in the stub at offset */
+static BOOL own_call(struct M68KEmuContext *ctx, void *cpu, ULONG offset)
+{
+    static const UWORD code[] =
+    {
+        /* NewObjectA(A0 = class, A2 = tags) */
+        0x48E7, 0x0030,         /* movem.l a2-a3,-(sp) */
+        0x42A7,                 /* clr.l   -(sp)       */
+        0x2F0A,                 /* move.l  a2,-(sp)    */
+        0x4878, OM_NEW,         /* pea     OM_NEW.w    */
+        0x224F,                 /* movea.l sp,a1       */
+        0x2448,                 /* movea.l a0,a2       */
+        0x2668, CL_ENTRY,       /* movea.l 8(a0),a3    */
+        0x4E93,                 /* jsr     (a3)        */
+        0x4FEF, 0x000C,         /* lea     12(sp),sp   */
+        0x4CDF, 0x0C00,         /* movem.l (sp)+,a2-a3 */
+        0x4E75,                 /* rts                 */
+        /* DisposeObject(A0 = object) */
+        0x48E7, 0x0030,
+        0x2448,                 /* movea.l a0,a2       */
+        0x2068, 0xFFFC,         /* movea.l -4(a0),a0   */
+        0x4878, OM_DISPOSE,
+        0x6000, 0x0042,         /* bra.w   call        */
+        0x4E71, 0x4E71, 0x4E71,
+        /* SetAttrsA(A0 = object, A1 = tags) */
+        0x48E7, 0x0030,
+        0x2448,
+        0x2068, 0xFFFC,
+        0x42A7,                 /* clr.l   -(sp)       */
+        0x2F09,                 /* move.l  a1,-(sp)    */
+        0x4878, OM_SET,
+        0x224F,
+        0x2668, CL_ENTRY,
+        0x4E93,
+        0x60C2,                 /* bra.s   pop 12      */
+        0x4E71,
+        /* GetAttr(D0 = attribute, A0 = object, A1 = storage) */
+        0x48E7, 0x0030,
+        0x2448,
+        0x2068, 0xFFFC,
+        0x2F09,
+        0x2F00,                 /* move.l  d0,-(sp)    */
+        0x4878, OM_GET,
+        0x224F,
+        0x2668, CL_ENTRY,
+        0x4E93,
+        0x60A4,                 /* bra.s   pop 12      */
+        /* call: one long message */
+        0x224F,
+        0x2668, CL_ENTRY,
+        0x4E93,
+        0x588F,                 /* addq.l  #4,sp       */
+        0x4CDF, 0x0C00,
+        0x4E75,
+    };
+    struct M68KTaskState *ts = m68k_ts(ctx);
+
+    if (!ctx->boopsi_calls)
+    {
+        ULONG m = M68KEmu_HeapAlloc(ctx, sizeof(code), 0);
+
+        if (!m)
+            return FALSE;
+        for (ULONG i = 0; i < sizeof(code) / sizeof(code[0]); i++)
+            m68k_write16(ctx, m + 2 * i, code[i]);
+        m68k_engine_invalidate_range(ctx, m, sizeof(code));
+        ctx->boopsi_calls = m;
+    }
+    ts->tail_pc = ctx->boopsi_calls + offset;
+    ts->tail_d0 = THUNK_D(0);
+    ts->tail_a0 = THUNK_A(0);
+    ts->tail_a6 = THUNK_A(6);
+    return TRUE;
+}
+
+/* rootclass for an object of such a class (mo: the class for OM_NEW) */
+static ULONG own_root_method(struct M68KEmuContext *ctx, ULONG mo, ULONG mmsg)
+{
+    ULONG id = m68k_read32(ctx, mmsg), mc = id == OM_NEW ? mo : m68k_read32(ctx, mo - 4), node = mo - O_HEADER, m;
+    ULONG size = O_HEADER + m68k_read16(ctx, mc + CL_INSTOFFSET) + m68k_read16(ctx, mc + CL_INSTSIZE);
+
+    switch (id)
+    {
+    case OM_NEW:
+        if (!(m = M68KEmu_HeapAlloc(ctx, size, MEMF_CLEAR)))
+            return 0;
+        memset(ctx->mem + m, 0, size);
+        m68k_write32(ctx, m + O_HEADER - 4, mc);
+        return m + O_HEADER;
+    case OM_DISPOSE:
+        M68KEmu_HeapFree(ctx, node, size);
+        return 0;
+    case OM_ADDTAIL:
+    {
+        ULONG ml = m68k_in_mem(ctx, mmsg, 8) ? m68k_read32(ctx, mmsg + 4) : 0, pred;
+
+        if (!ml || (ml & 1) || !m68k_in_mem(ctx, ml, 12) || !(pred = m68k_read32(ctx, ml + 8)) ||
+            (pred & 1) || !m68k_in_mem(ctx, pred, 8))
+            return 0;
+        m68k_write32(ctx, node, ml + 4);
+        m68k_write32(ctx, node + 4, pred);
+        m68k_write32(ctx, pred, node);
+        m68k_write32(ctx, ml + 8, node);
+        return TRUE;
+    }
+    case OM_REMOVE:
+    {
+        ULONG succ = m68k_read32(ctx, node), pred = m68k_read32(ctx, node + 4);
+
+        if (!succ || !pred || ((succ | pred) & 1) || !m68k_in_mem(ctx, pred, 4) || !m68k_in_mem(ctx, succ, 8))
+            return 0;
+        m68k_write32(ctx, pred, succ);
+        m68k_write32(ctx, succ + 4, pred);
+        return TRUE;
+    }
+    default:
+        return 0;
+    }
+}
+
 /* boopsi pseudo library -30: the dispatcher of every m68k IClass
    (A0=hook (the class), A1=message, A2=object) */
 static IPTR thunk_boopsi_dispatch(struct M68KEmuContext *ctx, void *cpu)
@@ -1486,6 +1689,10 @@ static IPTR thunk_boopsi_dispatch(struct M68KEmuContext *ctx, void *cpu)
     ULONG mo = THUNK_A(2), mmsg = THUNK_A(1);
     Object *o;
     struct M68KTaskState *ts = m68k_ts(ctx);
+
+    if (mmsg && m68k_in_mem(ctx, mmsg, 4) && mirror_free((Class *)shadow_typed(ctx, THUNK_A(0), SHADOW_BCLASS)) &&
+        (m68k_read32(ctx, mmsg) == OM_NEW ? own_class(ctx, mo) : !shadow_lookup(ctx, mo) && own_object(ctx, mo)))
+        return own_root_method(ctx, mo, mmsg);
 
     /* a 68k dispatcher passing the method it was given on to its superclass:
        the superclass gets the native method it came from */
@@ -2130,14 +2337,21 @@ IPTR m68k_NewObjectA(struct M68KEmuContext *ctx, void *cpu)
     boopsi_init(ctx);
     if (THUNK_A(0) && !cl)
     {
+        if (own_class(ctx, THUNK_A(0)))
+        {
+            own_call(ctx, cpu, OWN_NEW);
+            return 0;
+        }
         m68k_log(ctx, "%s: NewObject of a class written in 68k code is not supported yet",
                  ctx->program_name[0] ? ctx->program_name : "68k program");
         return 0;
     }
     ts = m68k_ts(ctx);
     stashed = ts->nstash;
-    req = cl ? cl : (id ? FindClass((ClassID)id) : NULL);   /* by name: the public class it names */
+    req = cl ? cl : class_named(ctx, (const char *)id);   /* by name: the public class it names */
     rec = class_rec(ctx, req);
+    if (rec && rec->local)
+        cl = req;
     if (rec && ts->gnew_count >= sizeof(ts->gnewstack) / sizeof(ts->gnewstack[0]))
         return 0;
     t = object_tags_in(ctx, THUNK_A(2), 0, req);
@@ -2225,6 +2439,8 @@ IPTR m68k_DisposeObject(struct M68KEmuContext *ctx, void *cpu)
     }
     else if (guest_in_new(ctx, mo))
         guest_method(ctx, mo, OM_DISPOSE, 0, 0);
+    else if (own_object(ctx, mo))
+        own_call(ctx, cpu, OWN_DISPOSE);
     return 0;
 }
 
@@ -2235,9 +2451,14 @@ IPTR m68k_SetAttrsA(struct M68KEmuContext *ctx, void *cpu)
     Object *o = shadow_lookup(ctx, mo);
     struct TagItem *t;
     IPTR r;
+    if (!o && (guest_owned(ctx, mo) || guest_in_new(ctx, mo)))
+        return guest_method(ctx, mo, OM_SET, THUNK_A(1), 0);
     if (!o)
-        return (guest_owned(ctx, mo) || guest_in_new(ctx, mo))
-            ? guest_method(ctx, mo, OM_SET, THUNK_A(1), 0) : 0;
+    {
+        if (own_object(ctx, mo))
+            own_call(ctx, cpu, OWN_SET);
+        return 0;
+    }
     t = object_tags_in(ctx, THUNK_A(1), mo, OCLASS(o));
     r = SetAttrsA(o, t);
     FreeVec(t);
@@ -2250,9 +2471,14 @@ IPTR m68k_GetAttr(struct M68KEmuContext *ctx, void *cpu)
 {
     ULONG mo = THUNK_A(0);
     Object *o = shadow_lookup(ctx, mo);
+    if (!o && (guest_owned(ctx, mo) || guest_in_new(ctx, mo)))
+        return guest_method(ctx, mo, OM_GET, THUNK_D(0), THUNK_A(1));
     if (!o)
-        return (guest_owned(ctx, mo) || guest_in_new(ctx, mo))
-            ? guest_method(ctx, mo, OM_GET, THUNK_D(0), THUNK_A(1)) : 0;
+    {
+        if (own_object(ctx, mo))
+            own_call(ctx, cpu, OWN_GET);
+        return 0;
+    }
     return get_attr(ctx, mo, o, THUNK_D(0), THUNK_A(1));
 }
 
@@ -2881,7 +3107,8 @@ AROS_UFH3(static IPTR, m68k_class_hook,
 IPTR m68k_MakeClass(struct M68KEmuContext *ctx, void *cpu)
 {
     ULONG mid = THUNK_A(0), msid = THUNK_A(1), size = THUNK_D(0), mc;
-    Class *super = THUNK_A(2) ? shadow_lookup(ctx, THUNK_A(2)) : NULL, *cl;
+    Class *super = THUNK_A(2) ? shadow_lookup(ctx, THUNK_A(2)) : NULL, *cl, *other;
+    BOOL local = FALSE;
     struct M68KClassRec *rec;
     char *id = NULL;
     ULONG off, msuper;
@@ -2891,7 +3118,13 @@ IPTR m68k_MakeClass(struct M68KEmuContext *ctx, void *cpu)
         return 0;
     if (mid && mid < ctx->mem_size && (id = AllocVec(strlen((char *)ctx->mem + mid) + 1, MEMF_ANY)))
         strcpy(id, (char *)ctx->mem + mid);
-    cl = MakeClass((ClassID)id, super ? NULL : (msid ? (ClassID)(ctx->mem + msid) : NULL), super, size, 0);
+    if (!super && msid)
+        super = class_named(ctx, (char *)ctx->mem + msid);
+    /* a name another 68k program's class has is this program's alone */
+    if (id && (other = FindClass((ClassID)id)) && other->cl_Dispatcher.h_Entry == (HOOKFUNC)m68k_class_hook &&
+        ((struct M68KClassRec *)other->cl_Dispatcher.h_Data)->ctx != ctx)
+        local = TRUE;
+    cl = MakeClass(local ? NULL : (ClassID)id, super ? NULL : (msid ? (ClassID)(ctx->mem + msid) : NULL), super, size, 0);
     if (!cl)
     {
         FreeVec(id);
@@ -2939,6 +3172,7 @@ IPTR m68k_MakeClass(struct M68KEmuContext *ctx, void *cpu)
     rec->native = cl;
     rec->body = (off + size + 3) & ~3;
     rec->id = id;
+    rec->local = local;
     cl->cl_Dispatcher.h_Entry = (HOOKFUNC)m68k_class_hook;
     cl->cl_Dispatcher.h_Data = rec;
     return mc;
@@ -2948,7 +3182,9 @@ IPTR m68k_MakeClass(struct M68KEmuContext *ctx, void *cpu)
 IPTR m68k_AddClass(struct M68KEmuContext *ctx, void *cpu)
 {
     Class *cl = THUNK_A(0) ? shadow_lookup(ctx, THUNK_A(0)) : NULL;
-    if (cl)
+    struct M68KClassRec *rec = class_rec(ctx, cl);
+
+    if (cl && !(rec && rec->local))
         AddClass(cl);
     return 0;
 }
@@ -2956,7 +3192,9 @@ IPTR m68k_AddClass(struct M68KEmuContext *ctx, void *cpu)
 IPTR m68k_RemoveClass(struct M68KEmuContext *ctx, void *cpu)
 {
     Class *cl = THUNK_A(0) ? shadow_lookup(ctx, THUNK_A(0)) : NULL;
-    if (cl)
+    struct M68KClassRec *rec = class_rec(ctx, cl);
+
+    if (cl && !(rec && rec->local))
         RemoveClass(cl);
     return 0;
 }
@@ -3002,6 +3240,6 @@ IPTR m68k_FindClass(struct M68KEmuContext *ctx, void *cpu)
     if (!id || id >= ctx->mem_size)
         return 0;
     boopsi_init(ctx);
-    cl = FindClass((ClassID)(ctx->mem + id));
+    cl = class_named(ctx, (char *)ctx->mem + id);
     return cl ? m68k_class_of(ctx, cl) : 0;
 }

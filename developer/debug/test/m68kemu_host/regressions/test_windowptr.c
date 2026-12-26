@@ -137,6 +137,8 @@ static void m68k_process_curdir(struct M68KEmuContext *ctx, ULONG addr, struct T
 static void m68k_gil_publish_task(struct M68KEmuContext *ctx, struct Task *task, ULONG addr)
 { (void)ctx; (void)task; (void)addr; }
 /* The guest pr_MsgPort bytes are checked by the process port regression. */
+static void m68k_process_seglist(struct M68KEmuContext *ctx, ULONG mproc, struct Task *task)
+{ (void)ctx; (void)mproc; (void)task; }
 static void m68k_process_port(struct M68KEmuContext *ctx, ULONG mproc, struct Task *task)
 { (void)ctx; (void)mproc; (void)task; }
 static void m68k_set_child_stack(struct M68KEmuContext *ctx, ULONG mproc, struct Task *task,

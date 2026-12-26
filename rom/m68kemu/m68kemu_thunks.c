@@ -592,6 +592,7 @@ ULONG m68k_process_of(struct M68KEmuContext *ctx, struct Task *task)
         struct Process *proc = (struct Process *)task;
 
         m68k_process_windowptr(ctx, m68k, proc);
+        m68k_process_seglist(ctx, m68k, task);
         if (proc->pr_CLI)
         {
             ULONG m68k_cli = M68KEmu_HeapAlloc(ctx, M68K_SIZEOF_CLI, 0);
@@ -1084,6 +1085,7 @@ static IPTR thunk_exec_AttemptSemaphoreShared(struct M68KEmuContext *ctx, void *
 static IPTR thunk_exec_AddSemaphore(struct M68KEmuContext *ctx, void *cpu)
 {
     int i;
+    m68k_sem_init(ctx, THUNK_A(1));     /* as exec does: MUI leaves it to AddSemaphore() */
     for (i = 0; i < 16; i++)
         if (!ctx->pubsems[i]) { ctx->pubsems[i] = THUNK_A(1); break; }
     return 0;
@@ -2047,6 +2049,9 @@ static void classic_grow(struct M68KEmuContext *ctx, struct TagItem *tags)
     ctx->grow_dw = ctx->grow_dh = 0;
     if (!ctx->classic_borders || !tags)
         return;
+    /* MUI asks the screen and the images for the real borders */
+    if (M68KEmu_HasM68KLibrary(ctx, "muimaster.library"))
+        return;
     if ((ti = tag_find(tags, WA_Borderless)) && ti->ti_Data)
         return;
     if ((f = tag_find(tags, WA_Flags)) && (f->ti_Data & WFLG_BORDERLESS))
@@ -2317,10 +2322,51 @@ static void window_userport_gone(struct M68KEmuContext *ctx, ULONG mw)
         }
 }
 
+static void cliprect_region(struct M68KEmuContext *ctx, struct Layer *l, BOOL narrow);
+
+/* A closed window's RastPort and layer: setup_window_shadow() gave each a
+   view of its own. The next windows get the same native addresses, and a
+   program that opens many would fill the table. */
+static void window_views_gone(struct M68KEmuContext *ctx, struct RastPort *rp, struct Layer *l)
+{
+    for (UWORD i = 0; i < ctx->num_shadows; )
+    {
+        ULONG m = ctx->shadow_map[i].m68k_addr;
+        APTR native = ctx->shadow_map[i].native_ptr;
+        UWORD type = ctx->shadow_map[i].type;
+
+        if (rp && native == rp && type == 3)
+        {
+            for (UWORD s = 0; s < M68KEMU_RP_SEEN_MAX; s++)
+                if (ctx->rp_seen[s].mrp == m)
+                    ctx->rp_seen[s].mrp = 0;
+            ctx->shadow_map[i] = ctx->shadow_map[--ctx->num_shadows];
+            M68KEmu_HeapFree(ctx, m, M68K_SIZEOF_RASTPORT);
+        }
+        else if (l && native == l && type == M68K_SHADOW_LAYER)
+        {
+            ctx->shadow_map[i] = ctx->shadow_map[--ctx->num_shadows];
+            M68KEmu_HeapFree(ctx, m, M68K_SIZEOF_LAYER_SHADOW + M68K_SIZEOF_CLIPRECT);
+        }
+        else
+            i++;
+    }
+}
+
+/* the same for a window that is closed already, by its m68k view */
+static void window_views_gone_by_view(struct M68KEmuContext *ctx, ULONG mw)
+{
+    ULONG mrp = m68k_read32(ctx, mw + M68K_WIN_RPORT), ml = m68k_read32(ctx, mw + M68K_WIN_WLAYER);
+
+    window_views_gone(ctx, mrp ? (struct RastPort *)shadow_lookup(ctx, mrp) : NULL,
+                      ml ? (struct Layer *)shadow_lookup(ctx, ml) : NULL);
+}
+
 /* a window its window.class object closed */
 void m68k_window_closed(struct M68KEmuContext *ctx, ULONG mw)
 {
     window_userport_gone(ctx, mw);
+    window_views_gone_by_view(ctx, mw);
     shadow_remove(ctx, mw);
 }
 
@@ -2349,6 +2395,24 @@ static void window_userport_sync(struct M68KEmuContext *ctx, ULONG mw, struct Wi
     }
 }
 
+/* The window's box and its layer's, which change when the window is moved
+   or sized, by the program or by the user */
+static void window_box_out(struct M68KEmuContext *ctx, ULONG mw, struct Window *w)
+{
+    ULONG ml = m68k_read32(ctx, mw + M68K_WIN_WLAYER);
+    WORD dw, dh;
+
+    grow_of(ctx, w, &dw, &dh);
+    m68k_write16(ctx, mw + M68K_WIN_LEFTEDGE, (UWORD)w->LeftEdge);
+    m68k_write16(ctx, mw + M68K_WIN_TOPEDGE,  (UWORD)w->TopEdge);
+    m68k_write16(ctx, mw + M68K_WIN_WIDTH,    (UWORD)(w->Width - dw));
+    m68k_write16(ctx, mw + M68K_WIN_HEIGHT,   (UWORD)(w->Height - dh));
+    m68k_write16(ctx, mw + M68K_WIN_GZZWIDTH,  (UWORD)w->GZZWidth);
+    m68k_write16(ctx, mw + M68K_WIN_GZZHEIGHT, (UWORD)w->GZZHeight);
+    if (ml && w->WLayer && ml != ctx->clip_layer && shadow_lookup(ctx, ml) == w->WLayer)
+        m68k_layer_bounds(ctx, ml, w->WLayer);
+}
+
 /* 0 when the program's heap has no room: the window stays open then, for
    the caller to free as it was made */
 static ULONG setup_window_shadow(struct M68KEmuContext *ctx, struct Window *w)
@@ -2359,14 +2423,7 @@ static ULONG setup_window_shadow(struct M68KEmuContext *ctx, struct Window *w)
     shadow_register(ctx, mw, w, M68K_SHADOW_WINDOW);
 
     /* Sync scalar fields */
-    m68k_write16(ctx, mw + M68K_WIN_LEFTEDGE, (UWORD)w->LeftEdge);
-    m68k_write16(ctx, mw + M68K_WIN_TOPEDGE,  (UWORD)w->TopEdge);
-    {
-        WORD dw, dh;
-        grow_of(ctx, w, &dw, &dh);
-        m68k_write16(ctx, mw + M68K_WIN_WIDTH,  (UWORD)(w->Width - dw));
-        m68k_write16(ctx, mw + M68K_WIN_HEIGHT, (UWORD)(w->Height - dh));
-    }
+    window_box_out(ctx, mw, w);
     m68k_write16(ctx, mw + M68K_WIN_MOUSEY,   (UWORD)w->MouseY);
     m68k_write16(ctx, mw + M68K_WIN_MOUSEX,   (UWORD)w->MouseX);
     m68k_write16(ctx, mw + M68K_WIN_MINWIDTH,  (UWORD)w->MinWidth);
@@ -2409,16 +2466,13 @@ static ULONG setup_window_shadow(struct M68KEmuContext *ctx, struct Window *w)
        RastPort and bounds; the shadow resolves to the native layer */
     if (w->WLayer)
     {
-        ULONG ml = M68KEmu_HeapAlloc(ctx, M68K_SIZEOF_LAYER_SHADOW, 0);
+        ULONG ml = M68KEmu_HeapAlloc(ctx, M68K_SIZEOF_LAYER_SHADOW + M68K_SIZEOF_CLIPRECT, 0);
         if (ml)
         {
             ULONG mrp = m68k_read32(ctx, mw + M68K_WIN_RPORT);
             memset(ctx->mem + ml, 0, M68K_SIZEOF_LAYER_SHADOW);
             m68k_write32(ctx, ml + M68K_LAYER_RP, mrp);
-            m68k_write16(ctx, ml + M68K_LAYER_BOUNDS + 0, (UWORD)w->WLayer->bounds.MinX);
-            m68k_write16(ctx, ml + M68K_LAYER_BOUNDS + 2, (UWORD)w->WLayer->bounds.MinY);
-            m68k_write16(ctx, ml + M68K_LAYER_BOUNDS + 4, (UWORD)w->WLayer->bounds.MaxX);
-            m68k_write16(ctx, ml + M68K_LAYER_BOUNDS + 6, (UWORD)w->WLayer->bounds.MaxY);
+            m68k_layer_bounds(ctx, ml, w->WLayer);
             shadow_register(ctx, ml, w->WLayer, M68K_SHADOW_LAYER);
             m68k_write32(ctx, mw + M68K_WIN_WLAYER, ml);
             if (mrp) m68k_write32(ctx, mrp + M68K_RP_LAYER, ml);
@@ -2588,8 +2642,17 @@ static IPTR thunk_intuition_CloseWindow(struct M68KEmuContext *ctx, void *cpu)
             if (check == dri->dri_CheckMark) check = NULL;
             FreeScreenDrawInfo(w->WScreen, dri);
         }
+        struct RastPort *rp = w->RPort;
+        struct Layer *l = w->WLayer;
+        /* a clip region of ours must not outlive the lock on this layer */
+        if (l && ctx->clip_layer && shadow_lookup(ctx, ctx->clip_layer) == l)
+        {
+            cliprect_region(ctx, l, FALSE);
+            ctx->clip_layer = 0;
+        }
         grow_forget(ctx, w);
         CloseWindow(w);
+        window_views_gone(ctx, rp, l);
         requesters_close_window(ctx, mw);
         if (check) image_free(check);
         window_userport_gone(ctx, mw);
@@ -2753,6 +2816,7 @@ static ULONG imsg_to_m68k(struct M68KEmuContext *ctx, struct IntuiMessage *imsg)
     {
         m68k_write16(ctx, m68k_win + M68K_WIN_MOUSEY, (UWORD)imsg->IDCMPWindow->MouseY);
         m68k_write16(ctx, m68k_win + M68K_WIN_MOUSEX, (UWORD)imsg->IDCMPWindow->MouseX);
+        window_box_out(ctx, m68k_win, imsg->IDCMPWindow);
     }
     /* IAddress (offset 28): a gadget message names the program's own gadget */
     {
@@ -5656,7 +5720,10 @@ void m68k_publish_screens(struct M68KEmuContext *ctx, ULONG ib, struct Library *
         m68k_write32(ctx, link, ms);
         link = ms;      /* NextScreen is the first field */
     }
-    if (ibase->ActiveScreen && (ms = shadow_create_by_name(ctx, "Screen", ibase->ActiveScreen)))
+    /* no screen is active before a window has been: the Amiga has one then */
+    struct Screen *active = ibase->ActiveScreen ? ibase->ActiveScreen : ibase->FirstScreen;
+
+    if (active && (ms = shadow_create_by_name(ctx, "Screen", active)))
         m68k_write32(ctx, ib + M68K_IB_ACTIVESCREEN, ms);
     UnlockIBase(ilock);
 }
@@ -6592,6 +6659,7 @@ static IPTR thunk_intuition_FreeSysRequest_m(struct M68KEmuContext *ctx, void *c
     if ((IPTR)req > 1)
     {
         window_userport_gone(ctx, mw);
+        window_views_gone_by_view(ctx, mw);
         shadow_destroy(ctx, shadow_find_layout("Window"), mw);
     }
     return 0;
@@ -6902,6 +6970,9 @@ static struct RastPort *own_rp_in(struct M68KEmuContext *ctx, ULONG mrp, struct 
 struct RastPort *resolve_rp(struct M68KEmuContext *ctx, ULONG m68k_rp)
 {
     struct M68KOwnRP *own;
+
+    if (ctx->clip_layer)
+        m68k_cliprect_in(ctx);
 
     for (UWORD i = 0; i < ctx->num_shadows; i++)
         if (ctx->shadow_map[i].m68k_addr == m68k_rp)
@@ -7339,6 +7410,27 @@ static IPTR thunk_graphics_FindDisplayInfo_h(struct M68KEmuContext *ctx, void *c
     return h ? (IPTR)m68k_bptr_out(ctx, (BPTR)h) : 0;
 }
 
+/* The native display database need not have the Amiga's own modes, which every
+   Amiga does: SysSpeed asks for PAL High Res Laced until it gets a name for
+   it. OpenScreen() takes such an ID and picks a mode that fits, so their size
+   and name are told here. */
+static BOOL classic_mode(ULONG id, UWORD *w, UWORD *h, char *name)
+{
+    ULONG monitor = id & 0xFFFF1000;
+    BOOL ntsc = monitor == 0x00011000;
+
+    if ((monitor && !ntsc && monitor != 0x00021000) || (id & 0xFFF & ~0x8A4UL) || (id & 0x6000) ||
+        ((id & 0x20) && !(id & 0x8000)))
+        return FALSE;
+    *w = (id & 0x20) ? 1280 : (id & 0x8000) ? 640 : 320;
+    *h = (ntsc ? 200 : 256) << ((id & 4) ? 1 : 0);
+    strcpy(name, ntsc ? "NTSC:" : "PAL:");
+    strcat(name, (id & 0x20) ? "Super-High Res" : (id & 0x8000) ? "High Res" : "Low Res");
+    if (id & 4)
+        strcat(name, " Laced");
+    return TRUE;
+}
+
 /* -756: GetDisplayInfoData(A0=handle, A1=buf, D0=size, D1=tagID, D2=ID) -> D0=bytes
    The native structs differ in alignment and reserved-field width from the
    m68k ones; copy field by field. */
@@ -7380,6 +7472,30 @@ static IPTR thunk_graphics_GetDisplayInfoData_m(struct M68KEmuContext *ctx, void
             m68k_write16(ctx, buf + 42, MCOMPAT_MIXED);
         }
         return size < 96 ? size : 96;
+    }
+    if (!got && !h && (tag == DTAG_DIMS || tag == DTAG_NAME))
+    {
+        UWORD w, ht;
+        char name[DISPLAYNAMELEN];
+
+        if (!classic_mode(id, &w, &ht, name))
+            return 0;
+        u.di.Header.StructID = tag;
+        u.di.Header.DisplayID = id;
+        u.di.Header.SkipID = TAG_SKIP;
+        u.di.Header.Length = tag == DTAG_DIMS ? 11 : 7;     /* in 8 byte units */
+        if (tag == DTAG_NAME)
+            strcpy((char *)u.ni.Name, name);
+        else
+        {
+            u.dm.MaxDepth = 8;
+            u.dm.MinRasterWidth = u.dm.MinRasterHeight = 16;
+            u.dm.MaxRasterWidth = u.dm.MaxRasterHeight = 16368;
+            u.dm.Nominal.MaxX = w - 1;
+            u.dm.Nominal.MaxY = ht - 1;
+            u.dm.MaxOScan = u.dm.VideoOScan = u.dm.TxtOScan = u.dm.StdOScan = u.dm.Nominal;
+        }
+        got = sizeof(u);
     }
     if (!got) return 0;
 
@@ -10116,11 +10232,7 @@ static void sync_window_box(struct M68KEmuContext *ctx, ULONG mw, struct Window 
             break;
         Delay(1);
     }
-    m68k_write16(ctx, mw + M68K_WIN_LEFTEDGE, (UWORD)w->LeftEdge);
-    m68k_write16(ctx, mw + M68K_WIN_TOPEDGE,  (UWORD)w->TopEdge);
-    grow_of(ctx, w, &width, &height);
-    m68k_write16(ctx, mw + M68K_WIN_WIDTH,    (UWORD)(w->Width - width));
-    m68k_write16(ctx, mw + M68K_WIN_HEIGHT,   (UWORD)(w->Height - height));
+    window_box_out(ctx, mw, w);
 }
 
 /* intuition -168: MoveWindow(A0=window, D0=dx, D1=dy) - Intuition only uses the low words */
@@ -10473,7 +10585,21 @@ static IPTR thunk_intuition_SetEditHook_m(struct M68KEmuContext *ctx, void *cpu)
     return 0;
 }
 
+/* intuition -414: LockIBase(D0=0): programs read the screens and the active
+   window from the base under this lock */
+static IPTR thunk_intuition_LockIBase_m(struct M68KEmuContext *ctx, void *cpu)
+{
+    ULONG ib = M68KEmu_FindLibBase(ctx, "intuition.library");
+    struct Library *native = ib ? (struct Library *)shadow_lookup(ctx, ib) : NULL;
+
+    if (native)
+        m68k_publish_screens(ctx, ib, native);
+    m68k_input_refresh_mouse(ctx);
+    return (IPTR)LockIBase(THUNK_D(0));
+}
+
 const struct M68KThunkEntry m68kemu_thunks_intuition_manual[] = {
+    { 414, thunk_intuition_LockIBase_m },
     { 84,  thunk_intuition_CurrentTime_m },
     { 126, thunk_intuition_GetDefPrefs_m },
     { 132, thunk_intuition_GetPrefs_m },
@@ -11438,7 +11564,9 @@ const ULONG m68kemu_thunks_utility_manual_count = sizeof(m68kemu_thunks_utility_
 /* -900: GetRGB32(A0=cm, D0=first, D1=ncolors, A1=table): the table is m68k longs */
 static IPTR thunk_gfx_GetRGB32(struct M68KEmuContext *ctx, void *cpu)
 {
-    struct ColorMap *cm = (struct ColorMap *)m68k_to_host_or_shadow(ctx, THUNK_A(0));
+    /* the ColorMap of no screen at all (a program that looked for one in low
+       memory): nothing to read, and no address for native code */
+    struct ColorMap *cm = (struct ColorMap *)shadow_lookup(ctx, THUNK_A(0));
     ULONG first = THUNK_D(0), n = THUNK_D(1), table = THUNK_A(1);
     ULONG *rgb;
 
@@ -13648,7 +13776,15 @@ struct M68KLayerBitMaps
     struct BitMap bm, super;
 };
 
-static IPTR layer_create(struct M68KEmuContext *ctx, void *cpu, BOOL upfront)
+/* A backfill hook of the program. LAYERS_NOBACKFILL is a value, not an
+   address; a 68k hook is not supported yet and becomes the default backfill,
+   as with WA_BackFill. */
+static struct Hook *layer_backfill_in(ULONG hook)
+{
+    return hook == 1 ? LAYERS_NOBACKFILL : LAYERS_BACKFILL;
+}
+
+static IPTR layer_create(struct M68KEmuContext *ctx, void *cpu, BOOL upfront, struct Hook *hook)
 {
     struct Layer_Info *li = (struct Layer_Info *)THUNK_PTR(0);
     struct M68KLayerBitMaps *own = AllocVec(sizeof(*own), MEMF_CLEAR);
@@ -13661,8 +13797,8 @@ static IPTR layer_create(struct M68KEmuContext *ctx, void *cpu, BOOL upfront)
     if (THUNK_A(2))
         super = m68k_bitmap_checked(ctx, THUNK_A(2), &own->super);
     if (li && bm && (super || !THUNK_A(2)))
-        l = upfront ? CreateUpfrontLayer(li, bm, (LONG)THUNK_D(0), (LONG)THUNK_D(1), (LONG)THUNK_D(2), (LONG)THUNK_D(3), THUNK_D(4), super)
-                    : CreateBehindLayer(li, bm, (LONG)THUNK_D(0), (LONG)THUNK_D(1), (LONG)THUNK_D(2), (LONG)THUNK_D(3), THUNK_D(4), super);
+        l = upfront ? CreateUpfrontHookLayer(li, bm, (LONG)THUNK_D(0), (LONG)THUNK_D(1), (LONG)THUNK_D(2), (LONG)THUNK_D(3), THUNK_D(4), hook, super)
+                    : CreateBehindHookLayer(li, bm, (LONG)THUNK_D(0), (LONG)THUNK_D(1), (LONG)THUNK_D(2), (LONG)THUNK_D(3), THUNK_D(4), hook, super);
     if (l && (bm == &own->bm || (super && super == &own->super)))
     {
         own->layer = l;
@@ -13677,13 +13813,13 @@ static IPTR layer_create(struct M68KEmuContext *ctx, void *cpu, BOOL upfront)
 /* -36: CreateUpfrontLayer(A0=li, A1=bm, D0-D3=bounds, D4=flags, A2=bm2) */
 static IPTR thunk_layers_CreateUpfrontLayer_m(struct M68KEmuContext *ctx, void *cpu)
 {
-    return layer_create(ctx, cpu, TRUE);
+    return layer_create(ctx, cpu, TRUE, LAYERS_BACKFILL);
 }
 
 /* -42: CreateBehindLayer(A0=li, A1=bm, D0-D3=bounds, D4=flags, A2=bm2) */
 static IPTR thunk_layers_CreateBehindLayer_m(struct M68KEmuContext *ctx, void *cpu)
 {
-    return layer_create(ctx, cpu, FALSE);
+    return layer_create(ctx, cpu, FALSE, LAYERS_BACKFILL);
 }
 
 /* -90: DeleteLayer(A1=layer): its m68k view and that of its RastPort go
@@ -13731,10 +13867,173 @@ static IPTR thunk_layers_DeleteLayer_m(struct M68KEmuContext *ctx, void *cpu)
     return (IPTR)result;
 }
 
+/* A program that has locked a layer may narrow the layer's ClipRect itself,
+   draw, and put the old bounds back before it unlocks the layer: MUI's
+   Textinput does. Native drawing gets a clip region of that size. */
+static void cliprect_region(struct M68KEmuContext *ctx, struct Layer *l, BOOL narrow)
+{
+    if (ctx->clip_ours)
+    {
+        InstallClipRegion(l, ctx->clip_old);
+        DisposeRegion(ctx->clip_ours);
+        ctx->clip_ours = ctx->clip_old = NULL;
+    }
+    if (narrow && (ctx->clip_ours = NewRegion()))
+    {
+        struct Rectangle r;
+
+        r.MinX = ctx->clip_box[0] - l->bounds.MinX;
+        r.MinY = ctx->clip_box[1] - l->bounds.MinY;
+        r.MaxX = ctx->clip_box[2] - l->bounds.MinX;
+        r.MaxY = ctx->clip_box[3] - l->bounds.MinY;
+        if (r.MinX <= r.MaxX && r.MinY <= r.MaxY)
+            OrRectRegion(ctx->clip_ours, &r);
+        if (l->ClipRegion)
+            AndRegionRegion(l->ClipRegion, ctx->clip_ours);
+        ctx->clip_old = InstallClipRegion(l, ctx->clip_ours);
+    }
+}
+
+void m68k_cliprect_in(struct M68KEmuContext *ctx)
+{
+    struct Layer *l = (struct Layer *)shadow_lookup(ctx, ctx->clip_layer);
+    ULONG cr = ctx->clip_layer + M68K_SIZEOF_LAYER_SHADOW;
+    BOOL changed = FALSE;
+
+    if (!l)
+        return;
+    for (int i = 0; i < 4; i++)
+    {
+        WORD v = (WORD)m68k_read16(ctx, cr + 16 + 2 * i);
+
+        if (v != ctx->clip_box[i])
+        {
+            ctx->clip_box[i] = v;
+            changed = TRUE;
+        }
+    }
+    if (changed)
+        cliprect_region(ctx, l, ctx->clip_box[0] > l->bounds.MinX || ctx->clip_box[1] > l->bounds.MinY ||
+                                ctx->clip_box[2] < l->bounds.MaxX || ctx->clip_box[3] < l->bounds.MaxY);
+}
+
+static void cliprect_lock(struct M68KEmuContext *ctx, ULONG ml, struct Layer *l)
+{
+    if (ctx->clip_layer == ml)
+        ctx->clip_nest++;
+    else if (!ctx->clip_layer && m68k_in_mem(ctx, ml, M68K_SIZEOF_LAYER_SHADOW + M68K_SIZEOF_CLIPRECT) &&
+             shadow_lookup(ctx, ml) == l && m68k_read32(ctx, ml + 8) == ml + M68K_SIZEOF_LAYER_SHADOW)
+    {
+        m68k_layer_bounds(ctx, ml, l);
+        ctx->clip_layer = ml;
+        ctx->clip_nest = 1;
+        ctx->clip_box[0] = l->bounds.MinX;
+        ctx->clip_box[1] = l->bounds.MinY;
+        ctx->clip_box[2] = l->bounds.MaxX;
+        ctx->clip_box[3] = l->bounds.MaxY;
+    }
+}
+
+static void cliprect_unlock(struct M68KEmuContext *ctx, ULONG ml, struct Layer *l)
+{
+    if (ctx->clip_layer != ml || --ctx->clip_nest)
+        return;
+    cliprect_region(ctx, l, FALSE);
+    ctx->clip_layer = 0;
+}
+
+/* layers -96: LockLayer(A0=dummy, A1=layer) */
+static IPTR thunk_layers_LockLayer_m(struct M68KEmuContext *ctx, void *cpu)
+{
+    struct Layer *l = (struct Layer *)shadow_lookup(ctx, THUNK_A(1));
+
+    if (!l)
+        return 0;
+    LockLayer(0, l);
+    cliprect_lock(ctx, THUNK_A(1), l);
+    return 0;
+}
+
+/* layers -102: UnlockLayer(A0=layer) */
+static IPTR thunk_layers_UnlockLayer_m(struct M68KEmuContext *ctx, void *cpu)
+{
+    struct Layer *l = (struct Layer *)shadow_lookup(ctx, THUNK_A(0));
+
+    if (!l)
+        return 0;
+    cliprect_unlock(ctx, THUNK_A(0), l);
+    UnlockLayer(l);
+    return 0;
+}
+
+/* layers -186, -192: CreateUpfrontHookLayer(), CreateBehindHookLayer():
+   as without a hook, A3=hook */
+static IPTR thunk_layers_CreateUpfrontHookLayer_m(struct M68KEmuContext *ctx, void *cpu)
+{
+    return layer_create(ctx, cpu, TRUE, layer_backfill_in(THUNK_A(3)));
+}
+
+static IPTR thunk_layers_CreateBehindHookLayer_m(struct M68KEmuContext *ctx, void *cpu)
+{
+    return layer_create(ctx, cpu, FALSE, layer_backfill_in(THUNK_A(3)));
+}
+
+/* layers -198: InstallLayerHook(A0=layer, A1=hook) -> D0=old hook. The
+   program's own hook is kept in its Layer, to be given back. */
+static IPTR thunk_layers_InstallLayerHook_m(struct M68KEmuContext *ctx, void *cpu)
+{
+    ULONG ml = THUNK_A(0), hook = THUNK_A(1), old;
+    struct Layer *l = (struct Layer *)shadow_lookup(ctx, ml);
+
+    if (!l)
+        return 0;
+    old = m68k_read32(ctx, ml + M68K_LAYER_BACKFILL);
+    if (InstallLayerHook(l, layer_backfill_in(hook)) == LAYERS_NOBACKFILL)
+        old = 1;
+    else if (old == 1)
+        old = 0;
+    m68k_write32(ctx, ml + M68K_LAYER_BACKFILL, hook);
+    return old;
+}
+
+/* layers -204: InstallLayerInfoHook(A0=layerinfo, A1=hook) -> D0=old hook */
+static IPTR thunk_layers_InstallLayerInfoHook_m(struct M68KEmuContext *ctx, void *cpu)
+{
+    struct Layer_Info *li = (struct Layer_Info *)m68k_to_host_or_shadow(ctx, THUNK_A(0));
+
+    if (!li)
+        return 0;
+    return InstallLayerInfoHook(li, layer_backfill_in(THUNK_A(1))) == LAYERS_NOBACKFILL ? 1 : 0;
+}
+
+/* layers -216: DoHookClipRects(A0=hook, A1=rport, A2=rect) */
+static IPTR thunk_layers_DoHookClipRects_m(struct M68KEmuContext *ctx, void *cpu)
+{
+    struct RastPort *rp = resolve_rp(ctx, THUNK_A(1));
+    ULONG mr = THUNK_A(2);
+    struct Rectangle r;
+
+    if (!rp || !m68k_in_mem(ctx, mr, 8))
+        return 0;
+    r.MinX = (WORD)m68k_read16(ctx, mr);
+    r.MinY = (WORD)m68k_read16(ctx, mr + 2);
+    r.MaxX = (WORD)m68k_read16(ctx, mr + 4);
+    r.MaxY = (WORD)m68k_read16(ctx, mr + 6);
+    DoHookClipRects(layer_backfill_in(THUNK_A(0)), rp, &r);
+    return 0;
+}
+
 const struct M68KThunkEntry m68kemu_thunks_layers_manual[] = {
     { 36, thunk_layers_CreateUpfrontLayer_m },
     { 42, thunk_layers_CreateBehindLayer_m },
     { 90, thunk_layers_DeleteLayer_m },
+    { 96, thunk_layers_LockLayer_m },
+    { 102, thunk_layers_UnlockLayer_m },
+    { 186, thunk_layers_CreateUpfrontHookLayer_m },
+    { 192, thunk_layers_CreateBehindHookLayer_m },
+    { 198, thunk_layers_InstallLayerHook_m },
+    { 204, thunk_layers_InstallLayerInfoHook_m },
+    { 216, thunk_layers_DoHookClipRects_m },
 };
 const ULONG m68kemu_thunks_layers_manual_count = sizeof(m68kemu_thunks_layers_manual) / sizeof(m68kemu_thunks_layers_manual[0]);
 

@@ -993,7 +993,7 @@ int main()
         dos_err = 0;
         Outcome out = load(ctx, one, nullptr, "version.library");
         refused_cleanly(ctx, out);
-        CHECK(ctx.opens == 8 && ctx.quiet_opens == 8, "eight places probed, none with a requester");
+        CHECK(ctx.opens == 9 && ctx.quiet_opens == 9, "nine places probed, none with a requester");
         CHECK(dos_err == 0, "IoErr() is still 0, not the 205 of the probes");
     });
 
@@ -1032,7 +1032,7 @@ int main()
         dos_err = 7777;
         Outcome out = load(ctx, one, nullptr, "version.library");
         refused_cleanly(ctx, out);
-        CHECK(ctx.opens == 8, "eight places probed");
+        CHECK(ctx.opens == 9, "nine places probed");
         CHECK(dos_err == 7777, "IoErr() is still the caller's 7777");
     });
 

@@ -29,6 +29,11 @@ struct M68KLibraryRecord
     ULONG base, reopen;
 };
 
+/* The native stack of the process a 68k program runs in. The CPU object alone
+   takes most of the default 40 KB, and callback hooks nest on it: MUI programs
+   ran over its end into the memory below. */
+#define M68KEMU_NATIVE_STACK (256 * 1024)
+
 #define M68KEMU_MEM_SIZE        (32 * 1024 * 1024)
 #define M68KEMU_VECTORS_BASE    0x000000
 #define M68KEMU_VECTORS_SIZE    0x000400
@@ -362,6 +367,7 @@ struct M68KEmuContext
     #define M68KEMU_MAX_CLIBS    32
     struct { ULONG m68k; APTR native; } imgcache[64];   /* plain m68k Images given to native classes */
     ULONG   boopsi_base;           /* pseudo library: vector -30 dispatches methods */
+    ULONG   boopsi_calls;          /* 68k code calling the dispatcher of a class the program built itself */
     ULONG   boopsi_logged;
     ULONG   bclasses[M68KEMU_MAX_BCLASSES];
     struct M68KBoopsiObj { ULONG m68k; APTR native; ULONG strbuf, strsize, boxbuf, boxsize; APTR owned[8];
@@ -379,6 +385,10 @@ struct M68KEmuContext
     BOOL    trace_calls;        /* per-call trace lines (off: they flood the debug console) */
     APTR    aga_cmaps[4];       /* ColorMaps whose free pens got the AGA palette */
     APTR    native_procs[8];    /* native programs it started from a seglist (Workbench style) */
+    ULONG   clip_layer;         /* shadow of the layer the program has locked, 0 = none */
+    UWORD   clip_nest;
+    WORD    clip_box[4];        /* its ClipRect as last seen */
+    struct Region *clip_ours, *clip_old; /* region installed for a changed ClipRect, and the one before */
     BOOL    classic_borders;    /* grow windows sized from outside by the decoration's extra */
     /* windows grown for the decoration: the program sees the size it asked for */
     #define M68KEMU_MAX_GROWN 32
@@ -403,7 +413,7 @@ struct M68KEmuContext
        keeps the address of its record in its dispatcher hook */
     #define M68KEMU_CLASS_BLOCK  32
     #define M68KEMU_CLASS_BLOCKS 32
-    struct M68KClassRec { struct M68KEmuContext *ctx; ULONG m68k; struct IClass *native; ULONG body; char *id; } m68kclasses[M68KEMU_CLASS_BLOCK];
+    struct M68KClassRec { struct M68KEmuContext *ctx; ULONG m68k; struct IClass *native; ULONG body; char *id; BOOL local; } m68kclasses[M68KEMU_CLASS_BLOCK];
     struct M68KClassRec *m68kclass_more[M68KEMU_CLASS_BLOCKS - 1];
     UWORD   num_m68kclasses;
     struct { APTR native; ULONG m68k; } tagorigin[8];   /* native copies of the program's tag lists in use */
@@ -949,6 +959,7 @@ BOOL   M68KEmu_SegListTake(struct M68KEmuContext *ctx, ULONG seglist, struct M68
 BOOL   M68KEmu_SegListRelease(struct M68KEmuContext *ctx, ULONG seglist);
 void   M68KEmu_SegListFreeOwned(struct M68KEmuContext *ctx, struct M68KGuestSeg *seg);
 void   M68KEmu_SegListsDone(struct M68KEmuContext *ctx);
+BOOL   M68KEmu_HasM68KLibrary(struct M68KEmuContext *ctx, const char *name);
 ULONG  M68KEmu_LoadM68KLibrary(struct M68KEmuContext *ctx, const char *name, ULONG version);
 ULONG  M68KEmu_AddLibrary(struct M68KEmuContext *ctx, ULONG lib);
 BOOL   M68KEmu_InitStruct(struct M68KEmuContext *ctx, ULONG tab, ULONG mem);

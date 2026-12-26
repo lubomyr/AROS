@@ -360,6 +360,7 @@ static void FreeGadgets(struct Gadget *g)
     }
 }
 
+static void window_box_out(struct M68KEmuContext *ctx, ULONG mw, struct Window *w) { (void)ctx; (void)mw; (void)w; }
 #include "definitions.inc"
 
 static int g_checks = 0;

@@ -36,7 +36,7 @@ def run(args, output):
         raise ValueError('m68kemu_boopsi.c: the size of a class, the offset of its ID and its shadow type')
     (output / 'class_constants.inc').write_text('\n'.join(c.strip() for c in constants + layout) + '\n')
     (output / 'class_storage.inc').write_text('\n'.join(
-        function(boopsi, name, 'm68kemu_boopsi.c') for name in ('class_slot', 'class_room', 'class_drop', 'class_rec')))
+        function(boopsi, name, 'm68kemu_boopsi.c') for name in ('class_slot', 'class_room', 'class_drop', 'class_rec', 'class_named')))
     (output / 'class_makeclass.inc').write_text(function(boopsi, 'm68k_MakeClass', 'm68kemu_boopsi.c', 'IPTR ') + '\n')
     sanitizer = ['-fsanitize=address,undefined', '-fno-sanitize-recover=all'] if args.sanitize else []
     command = shlex.split(args.cxx) + [

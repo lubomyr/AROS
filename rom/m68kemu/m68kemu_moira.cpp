@@ -1416,9 +1416,11 @@ public:
         if (taskRemoved())
             return;
 
-        m68k_log(ctx, "%s: unhandled exception %lu at PC %08lx, program stopped%s",
+        m68k_log(ctx, "%s: unhandled exception %lu at PC %08lx (%04lx %04lx), program stopped%s",
                  ctx->program_name[0] ? ctx->program_name : "68k program",
                  static_cast<unsigned long>(ctx->last_exc), static_cast<unsigned long>(ctx->last_exc_pc),
+                 static_cast<unsigned long>(m68k_in_mem(ctx, ctx->last_exc_pc, 4) ? m68k_read16(ctx, ctx->last_exc_pc) : 0),
+                 static_cast<unsigned long>(m68k_in_mem(ctx, ctx->last_exc_pc, 4) ? m68k_read16(ctx, ctx->last_exc_pc + 2) : 0),
                  ctx->trace_calls ? "" : " (SetEnv M68KEMU_TRACE 1 for registers and the last instructions)");
         if (ctx->trace_calls)
         {

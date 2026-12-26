@@ -327,6 +327,8 @@ static void shadow_sync(struct M68KEmuContext *ctx, const struct M68KStructLayou
     m68k_write32(ctx, a + M68K_TC_SPUPPER, task->native_sp[2]);
 }
 static void m68k_process_streams(struct M68KEmuContext *ctx, ULONG a, struct Task *task) { (void)ctx; (void)a; (void)task; }
+void m68k_process_seglist(struct M68KEmuContext *ctx, ULONG mproc, struct Task *task)
+{ (void)ctx; (void)mproc; (void)task; }
 void m68k_process_windowptr(struct M68KEmuContext *ctx, ULONG a, struct Process *proc)
 { (void)ctx; (void)a; (void)proc; }
 APTR m68k_windowptr_in(struct M68KEmuContext *ctx, ULONG a)

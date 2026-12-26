@@ -119,6 +119,7 @@ static BOOL m68k_wbstartup_reply(struct M68KEmuContext *ctx, ULONG addr) { retur
 static void m68k_reply(struct M68KEmuContext *ctx, ULONG addr) {}
 static void bug(const char *format, ...) {}
 
+static void window_box_out(struct M68KEmuContext *ctx, ULONG mw, struct Window *w) { (void)ctx; (void)mw; (void)w; }
 #include "menuverify_code.inc"
 
 static void check_reply(ULONG native_class, BOOL filtered_reply, UWORD guest_code)

@@ -78,7 +78,7 @@ def prepare(source, output):
              'M68K_PR_MSGPORT', 'M68K_EXECBASE_THISTASK',
              'NP_Dummy', 'NP_Entry', 'NP_Name', 'NP_Synchronous', 'NP_UserData',
              'NP_FreeSeglist', 'NP_Input', 'NP_Arguments', 'NP_CloseInput', 'NP_Output',
-             'NP_CloseOutput', 'NP_Error', 'NP_CloseError', 'NP_CurrentDir', 'NP_HomeDir',
+             'NP_CloseOutput', 'NP_Error', 'NP_CloseError', 'NP_CurrentDir', 'NP_HomeDir', 'NP_StackSize', 'M68KEMU_NATIVE_STACK',
              'NP_Cli', 'TAG_USER', 'TAG_DONE', 'TAG_IGNORE', 'NT_PROCESS',
              'MEMB_CLEAR', 'MEMF_CLEAR')
     constants = []

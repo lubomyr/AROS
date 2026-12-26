@@ -11,6 +11,9 @@
 /* Manual shadow types used by the Intuition open thunks. */
 #define M68K_SHADOW_WINDOW 1
 #define M68K_SHADOW_SCREEN 5
+void m68k_process_seglist(struct M68KEmuContext *ctx, ULONG mproc, struct Task *task);
+void m68k_cliprect_in(struct M68KEmuContext *ctx);
+void m68k_layer_bounds(struct M68KEmuContext *ctx, ULONG ml, struct Layer *l);
 #define M68K_SHADOW_LAYER 30
 
 /* Field types */

@@ -137,7 +137,7 @@ static constexpr ULONG NP_Dummy = TAG_USER + 1000;
 static constexpr ULONG NP_FreeSeglist = NP_Dummy + 2, NP_Entry = NP_Dummy + 3, NP_Input = NP_Dummy + 4,
                        NP_Output = NP_Dummy + 5, NP_CloseInput = NP_Dummy + 6, NP_CloseOutput = NP_Dummy + 7,
                        NP_Error = NP_Dummy + 8, NP_CloseError = NP_Dummy + 9, NP_CurrentDir = NP_Dummy + 10,
-                       NP_Name = NP_Dummy + 12, NP_HomeDir = NP_Dummy + 16, NP_Cli = NP_Dummy + 18,
+                       NP_StackSize = NP_Dummy + 11, NP_Name = NP_Dummy + 12, NP_HomeDir = NP_Dummy + 16, NP_Cli = NP_Dummy + 18,
                        NP_Arguments = NP_Dummy + 21, NP_Synchronous = NP_Dummy + 23, NP_UserData = NP_Dummy + 26;
 
 #undef FindTask

@@ -38,7 +38,7 @@ struct IClass { Hook cl_Dispatcher; int tag; IClass *cl_Super; };
 using Class = IClass;
 
 struct M68KEmuContext;
-struct M68KClassRec { M68KEmuContext *ctx; ULONG m68k; IClass *native; ULONG body; char *id; };
+struct M68KClassRec { M68KEmuContext *ctx; ULONG m68k; IClass *native; ULONG body; char *id; BOOL local; };
 struct M68KEmuContext
 {
     M68KClassRec m68kclasses[M68KEMU_CLASS_BLOCK] = {};
@@ -62,6 +62,8 @@ static Mem AllocVec(size_t size, ULONG flags)
 }
 static void FreeVec(APTR p) { if (p) { ++frees; std::free(p); } }
 
+static Class *public_class;             /* what FindClass() finds, whatever the name */
+static Class *FindClass(ClassID) { return public_class; }
 #include "class_storage.inc"
 
 /* What m68k_MakeClass reaches outside the records. Each part counts its calls
@@ -76,6 +78,7 @@ static struct World
     unsigned made, freed, heap_allocs, heap_frees, registered;
     bool shadow_full;
     IClass *last_made, *last_freed;
+    bool last_named;
     ULONG heap_next, heap_last, heap_freed, heap_freed_size;
     ULONG reg_m68k; void *reg_native; UWORD reg_type;
 } world;
@@ -88,8 +91,9 @@ static ULONG shadow_register(M68KEmuContext *, ULONG m68k, void *native, UWORD t
     ++world.registered; world.reg_m68k = m68k; world.reg_native = native; world.reg_type = type;
     return 1;
 }
-static Class *MakeClass(ClassID, ClassID, Class *super, ULONG, ULONG)
+static Class *MakeClass(ClassID id, ClassID, Class *super, ULONG, ULONG)
 {
+    world.last_named = id != nullptr;
     natives.emplace_back();
     natives.back().cl_Super = super;
     ++world.made;
@@ -315,6 +319,23 @@ int main()
         CHECK(world.freed == 1 && world.heap_frees == 1, "nothing more is freed");
         teardown(ctx);
         CHECK(frees == 1, "teardown frees the one extra block");
+    }
+
+    {   /* two programs, each with its own copy of a library that makes a public class */
+        std::vector<UBYTE> mem1(0x10000), mem2(0x10000);
+        M68KEmuContext one, two;
+        one.mem = mem1.data(); one.mem_size = mem1.size();
+        two.mem = mem2.data(); two.mem_size = mem2.size();
+        world = {};
+        CHECK(make68k(one, "lib.class", 4) && world.last_named && !one.m68kclasses[0].local, "the first program's class has the name");
+        IClass *first = public_class = world.last_made;
+        CHECK(make68k(two, "lib.class", 4) && !world.last_named && two.m68kclasses[0].local,
+              "the second program's class is made without the name another program's has");
+        CHECK(class_named(&two, "lib.class") == world.last_made && class_named(&one, "lib.class") == first,
+              "each program finds its own class by the name");
+        CHECK(class_named(&two, "other.class") == first, "other names are looked up in the system");
+        public_class = nullptr;
+        drop_names(one); drop_names(two);
     }
 
     std::printf("m68kemu class storage: %u checks, %u failed\n", checks, failed);

@@ -253,6 +253,14 @@ static BOOL m68k_library_record(struct M68KEmuContext *ctx, const char *name, UL
     return TRUE;
 }
 
+BOOL M68KEmu_HasM68KLibrary(struct M68KEmuContext *ctx, const char *name)
+{
+    for (UWORD i = 0; i < ctx->num_m68klibs; i++)
+        if (!strcasecmp(ctx->m68klibs[i].name, name))
+            return TRUE;
+    return FALSE;
+}
+
 /* A Resident without RTF_AUTOINIT makes its library itself. As exec's
    InitResident() calls it on m68k (exec_platform.h), rt_Init runs with
    D0 = 0, A0 = the segment list, A4 = 0 and A6 = SysBase, and what it
@@ -365,12 +373,13 @@ ULONG M68KEmu_LoadM68KLibrary(struct M68KEmuContext *ctx, const char *name, ULON
 
     /* Match rom/lddemon search for relative names (caller's current and
        program directories before system library locations), keeping the
-       68k-specific system directories ahead of LIBS:; an explicit
+       68k-specific system directories ahead of LIBS:, and so a 68k MUI's
+       own (MUI: is its assign) ahead of the native muimaster; an explicit
        volume/assign path (containing ':') is probed directly only. */
     {
         static const char *const dirs[] = {
             "", "Libs/", "PROGDIR:", "PROGDIR:Libs/",
-            "LIBS68K:", "SYS:Libs68k/", "LIBS:m68k/", "LIBS:"
+            "LIBS68K:", "SYS:Libs68k/", "LIBS:m68k/", "MUI:Libs/", "LIBS:"
         };
         BOOL has_volume = strchr(name, ':') != NULL;
         ULONG d, count = has_volume ? 1 : (ULONG)(sizeof(dirs) / sizeof(dirs[0]));

@@ -62,6 +62,7 @@ struct M68KClassRec
     Class *native;
     ULONG body;
     char *id;
+    BOOL local;
 };
 
 struct M68KEmuContext
@@ -173,6 +174,8 @@ static Class *MakeClass(ClassID id, ClassID superID, Class *superPtr, ULONG inst
     live_native_classes.insert(cl);
     return cl;
 }
+
+static Class *FindClass(ClassID) { return nullptr; }
 
 static BOOL FreeClass(Class *cl)
 {

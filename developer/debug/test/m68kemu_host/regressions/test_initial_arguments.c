@@ -132,6 +132,7 @@ static void m68k_process_port(struct M68KEmuContext *ctx, ULONG mproc, struct Ta
 { (void)ctx; (void)mproc; (void)task; }
 void m68k_process_windowptr(struct M68KEmuContext *ctx, ULONG a, struct Process *proc)
 { (void)proc; m68k_write32(ctx, a + M68K_PR_WINDOWPTR, 0); }
+#include "seglist.inc"
 #include "initial.inc"
 #include "process.inc"
 static int m68kemu_thunks_exec[1],m68kemu_thunks_exec_gen[1],m68kemu_thunks_dos[1],m68kemu_thunks_dos_gen[1];
@@ -265,8 +266,27 @@ static void test_arguments(void) {
     printf("GROUP arguments: %u failed\n",failures-before);
 }
 
+/* Started from an icon a program has no CLI and finds its code through
+   pr_SegList. The ExecBase is set up before emu_task is known. */
+static void test_seglist(void) {
+    struct M68KEmuContext ctx;unsigned before=failures,known;ULONG a,tab;
+    for(known=0;known<2;known++){
+        reset(&ctx);parent.pr_CLI=0;ctx.seg_start=0x808;if(!known)ctx.emu_task=NULL;
+        memset(ctx.mem+0x1000,0xA5,sizeof(ctx.mem)-0x1000);
+        initial_process_projection(&ctx,0x80);a=ctx.m68k_proc;
+        tab=m68k_read32(&ctx,a+128)<<2;
+        check(!m68k_read32(&ctx,a+172),"no CLI: pr_CLI is 0 in memory that was not clear");
+        check(tab>=0x1000&&tab<sizeof(ctx.mem)-20&&m68k_read32(&ctx,tab)==4,"pr_SegList is a table of segment lists");
+        check(tab<sizeof(ctx.mem)-20&&m68k_read32(&ctx,tab+12)<<2==0x804,"its fourth long is the program's segment list");
+        release(&ctx);
+    }
+    reset(&ctx);parent.pr_CLI=0;initial_process_projection(&ctx,0x80);
+    check(!m68k_read32(&ctx,ctx.m68k_proc+128),"no segment list without a loaded program");release(&ctx);
+    printf("GROUP seglist: %u failed\n",failures-before);
+}
+
 int main(void) {
-    test_launches();test_projections();test_arguments();
+    test_launches();test_projections();test_arguments();test_seglist();
     printf("process streams: %u checks, %u failed\n",checks,failures);
     return failures?1:0;
 }

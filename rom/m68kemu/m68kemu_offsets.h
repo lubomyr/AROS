@@ -206,8 +206,11 @@
 #define M68K_RP_AREAPTSZ            29
 #define M68K_LAYER_RP               12
 #define M68K_LAYER_BOUNDS           16
+#define M68K_LAYER_FLAGS            30
 #define M68K_LAYER_LAYERINFO        68
+#define M68K_LAYER_BACKFILL         118
 #define M68K_SIZEOF_LAYER_SHADOW    160
+#define M68K_SIZEOF_CLIPRECT        40   /* one follows each layer shadow */
 
 /* ── NewScreen struct offsets (m68k) ─────────────────────────────── */
 
