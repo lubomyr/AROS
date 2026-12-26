@@ -361,6 +361,12 @@ static void FreeGadgets(struct Gadget *g)
 }
 
 static void window_box_out(struct M68KEmuContext *ctx, ULONG mw, struct Window *w) { (void)ctx; (void)mw; (void)w; }
+/* no BOOPSI gadget objects in this fixture */
+static struct Gadget *m68k_boopsi_gadget(struct M68KEmuContext *ctx, ULONG mg) { (void)ctx; (void)mg; return NULL; }
+static ULONG m68k_boopsi_gadget_addr(struct M68KEmuContext *ctx, APTR native) { (void)ctx; (void)native; return 0; }
+
+static void m68k_boopsi_flags_out(struct M68KEmuContext *ctx, struct Window *w) { (void)ctx; (void)w; }
+
 #include "definitions.inc"
 
 static int g_checks = 0;

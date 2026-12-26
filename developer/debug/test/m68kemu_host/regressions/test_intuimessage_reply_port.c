@@ -194,6 +194,10 @@ static void gt_labels_drop(struct M68KEmuContext *ctx, struct Gadget *g)
 static void menus_sync_back(struct M68KEmuContext *ctx) { (void)ctx; }
 
 static void window_box_out(struct M68KEmuContext *ctx, ULONG mw, struct Window *w) { (void)ctx; (void)mw; (void)w; }
+/* no BOOPSI gadget objects in this fixture */
+static ULONG m68k_boopsi_gadget_addr(struct M68KEmuContext *ctx, APTR native) { (void)ctx; (void)native; return 0; }
+static void m68k_boopsi_flags_out(struct M68KEmuContext *ctx, struct Window *w) { (void)ctx; (void)w; }
+
 #include "imsg_reply_port.inc"
 
 static unsigned checks, failed;

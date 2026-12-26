@@ -81,6 +81,9 @@ static void translate_intuitext(struct M68KEmuContext *ctx, ULONG text,
     abort();
 }
 
+/* no BOOPSI gadget objects in this fixture */
+static struct Gadget *m68k_boopsi_gadget(struct M68KEmuContext *ctx, ULONG mg) { (void)ctx; (void)mg; return NULL; }
+
 #include "gadget_thunks.inc"
 
 enum GuestAddress

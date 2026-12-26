@@ -65,6 +65,9 @@ static BOOL ActivateGadget(struct Gadget *g, struct Window *w, struct Requester 
     return native_result;
 }
 
+/* no BOOPSI gadget objects in this fixture */
+static struct Gadget *m68k_boopsi_gadget(struct M68KEmuContext *ctx, ULONG mg) { (void)ctx; (void)mg; return NULL; }
+
 #include "activate_gadget.inc"
 
 static void dispatch(struct M68KEmuContext *ctx, struct CPU *cpu, ULONG lvo)

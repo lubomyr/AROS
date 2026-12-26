@@ -645,6 +645,9 @@ void  m68k_wbstartup_done(struct M68KEmuContext *ctx);
 /* m68kemu_boopsi.c */
 ULONG m68k_open_class_library(struct M68KEmuContext *ctx, const char *name, ULONG version);
 void  m68k_boopsi_cleanup(struct M68KEmuContext *ctx);
+struct Gadget *m68k_boopsi_gadget(struct M68KEmuContext *ctx, ULONG mg);   /* NULL if it is none */
+ULONG m68k_boopsi_gadget_addr(struct M68KEmuContext *ctx, APTR native);
+void  m68k_boopsi_flags_out(struct M68KEmuContext *ctx, struct Window *w);
 /* m68kemu_thunks.c: a native copy of a plain m68k struct Image (chain), kept for the run */
 APTR  m68k_image_cached(struct M68KEmuContext *ctx, ULONG mi);
 void  m68k_image_cache_free(struct M68KEmuContext *ctx);

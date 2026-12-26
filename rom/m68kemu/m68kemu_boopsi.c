@@ -863,6 +863,37 @@ static void *shadow_typed(struct M68KEmuContext *ctx, ULONG addr, UWORD type)
     return NULL;
 }
 
+/* A gadget object the program made with NewObject() may stand in a gadget
+   list between its own gadgets: the window gets the object itself */
+struct Gadget *m68k_boopsi_gadget(struct M68KEmuContext *ctx, ULONG mg)
+{
+    Object *o = (Object *)shadow_typed(ctx, mg, SHADOW_BOBJ);
+
+    for (Class *cl = o ? OCLASS(o) : NULL; cl; cl = cl->cl_Super)
+        if (cl->cl_ID && !strcmp((const char *)cl->cl_ID, GADGETCLASS))
+            return (struct Gadget *)o;
+    return NULL;
+}
+
+ULONG m68k_boopsi_gadget_addr(struct M68KEmuContext *ctx, APTR native)
+{
+    return native ? native_to_m68k(ctx, native, SHADOW_BOBJ) : 0;
+}
+
+/* Intuition selects and releases a window's gadgets. MUI looks at
+   GFLG_SELECTED of its border scrollers at every IDCMP_INTUITICKS to
+   scroll while the knob is dragged. */
+void m68k_boopsi_flags_out(struct M68KEmuContext *ctx, struct Window *w)
+{
+    for (struct Gadget *g = w->FirstGadget; g; g = g->NextGadget)
+    {
+        ULONG mo = (g->GadgetType & GTYP_SYSTYPEMASK) ? 0 : native_to_m68k(ctx, g, SHADOW_BOBJ);
+
+        if (mo && m68k_boopsi_gadget(ctx, mo) == g && !mirror_free(native_base(ctx, OCLASS(g))))
+            m68k_write16(ctx, mo + 12, g->Flags);
+    }
+}
+
 /* the record of a live 68k class, from its m68k IClass */
 static struct M68KClassRec *guest_class(struct M68KEmuContext *ctx, ULONG mc)
 {

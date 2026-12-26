@@ -2823,6 +2823,8 @@ static ULONG imsg_to_m68k(struct M68KEmuContext *ctx, struct IntuiMessage *imsg)
         ULONG mg = gadget_m68k(ctx, imsg->IAddress);
         if (mg) m68k_write32(ctx, mi + 28, mg);
         if (ctx->num_gadmap) gadgets_sync_back(ctx);
+        if (m68k_win && imsg->IDCMPWindow)
+            m68k_boopsi_flags_out(ctx, imsg->IDCMPWindow);
         if ((imsg->Class == IDCMP_MENUPICK || imsg->Class == IDCMP_MENUVERIFY) && ctx->num_menumap)
             menus_sync_back(ctx);
         if (ctx->trace_calls)
@@ -7749,7 +7751,7 @@ static struct Gadget *gadget_native(struct M68KEmuContext *ctx, ULONG mg)
     ULONG i;
     for (i = 0; i < ctx->num_gadmap; i++)
         if (ctx->gadmap[i].m68k == mg) return (struct Gadget *)ctx->gadmap[i].native;
-    return NULL;
+    return m68k_boopsi_gadget(ctx, mg);
 }
 
 static void gt_generic_in(struct M68KEmuContext *ctx, ULONG mg);
@@ -7767,7 +7769,7 @@ static ULONG gadget_m68k(struct M68KEmuContext *ctx, APTR native)
     ULONG i;
     for (i = 0; i < ctx->num_gadmap; i++)
         if (ctx->gadmap[i].native == native) return ctx->gadmap[i].m68k;
-    return 0;
+    return m68k_boopsi_gadget_addr(ctx, native);
 }
 
 static APTR gadget_render_from_m68k(struct M68KEmuContext *ctx, ULONG mr, BOOL image)

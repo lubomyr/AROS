@@ -253,6 +253,9 @@ static LONG GT_GetGadgetAttrsA(const struct Gadget *g, struct Window *w, struct 
     return 1;
 }
 
+/* no BOOPSI gadget objects in this fixture */
+static struct Gadget *m68k_boopsi_gadget(struct M68KEmuContext *ctx, ULONG mg) { (void)ctx; (void)mg; return NULL; }
+
 #include "gtlv_thunks.inc"
 
 static void check(BOOL condition, unsigned lvo, ULONG labels, const char *what)
