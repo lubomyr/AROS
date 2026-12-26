@@ -33,6 +33,7 @@ typedef const char *CONST_STRPTR;
 #define TAG_IGNORE (1UL)
 #define TAG_MORE   (2UL)
 #define TAG_USER   (1UL << 31)
+#define NS_EXTENDED        (1 << 12)
 #define SA_Dummy           (TAG_USER + 32)
 #define SA_Left            (SA_Dummy + 1)
 #define SA_Top             (SA_Dummy + 2)

@@ -5788,31 +5788,46 @@ static void newscreen_in(struct M68KEmuContext *ctx, ULONG ns, struct screen_req
 
 static ULONG open_screen(struct M68KEmuContext *ctx, const struct screen_req *r, struct TagItem *more);
 
+static ULONG open_screen_tags(struct M68KEmuContext *ctx, ULONG ns, ULONG state);
+
 static IPTR thunk_intuition_OpenScreen(struct M68KEmuContext *ctx, void *cpu)
 {
-    /* no display ID: neither ns_ViewModes nor an ExtNewScreen's tags are read */
+    /* no display ID: ns_ViewModes is not read */
     struct screen_req r = { 0, 0, 0, 0, 0, 0, 0, 0, NULL, 0, 0, 0, FALSE };
     ULONG ns = THUNK_A(0);
 
     if (!ns) return 0;
     newscreen_in(ctx, ns, &r);
+    /* an ExtNewScreen has a tag list after the NewScreen */
+    if ((r.type & NS_EXTENDED) && m68k_in_mem(ctx, ns, M68K_SIZEOF_NEWSCREEN + 4))
+    {
+        ULONG tags = m68k_read32(ctx, ns + M68K_SIZEOF_NEWSCREEN);
+
+        if (tags)
+            return open_screen_tags(ctx, ns, tags);
+    }
     return open_screen(ctx, &r, NULL);
 }
 
-/* intuition -612: OpenScreenTagList(A0=newScreen, A1=tags): the tags
-   override the NewScreen; those carrying 68k data are converted */
+/* intuition -612: OpenScreenTagList(A0=newScreen, A1=tags) */
 static IPTR thunk_intuition_OpenScreenTagList(struct M68KEmuContext *ctx, void *cpu)
+{
+    return open_screen_tags(ctx, THUNK_A(0), THUNK_A(1));
+}
+
+/* The tags override the NewScreen; those carrying 68k data are converted */
+static ULONG open_screen_tags(struct M68KEmuContext *ctx, ULONG ns, ULONG state)
 {
     /* no size until the program gives one: open_screen has the default */
     struct screen_req r = { 0, 0, 0, 0, 8, 0, 1, CUSTOMSCREEN, NULL, 0, 0, 0, FALSE };
     struct TagItem t[24];
     APTR owned[4] = { NULL, NULL, NULL, NULL };
-    ULONG state = THUNK_A(1), ti, errp = 0, ms;
+    ULONG ti, errp = 0, ms;
     ULONG err = 0;
     int n = 0, no = 0;
 
-    if (THUNK_A(0))
-        newscreen_in(ctx, THUNK_A(0), &r);
+    if (ns)
+        newscreen_in(ctx, ns, &r);
     while ((ti = m68k_next_tag(ctx, &state)) && n < 20)
     {
         ULONG tag = m68k_read32(ctx, ti), data = m68k_read32(ctx, ti + 4);

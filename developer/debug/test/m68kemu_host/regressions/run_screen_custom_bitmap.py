@@ -41,7 +41,7 @@ REQUIRED = ('m68k_window_flags_in', 'newscreen_in', 'thunk_intuition_OpenScreen'
             'thunk_intuition_OpenScreenTagList', 'open_screen',
             'thunk_intuition_CloseScreen', 'm68k_bitmap_in',
             'thunk_gfx_GetBitMapAttr_m', 'm68k_planar_touch')
-OPTIONAL = ('screen_bitmap_drop', 'screen_bitmap_in', 'm68k_screen_bitmap_flush')
+OPTIONAL = ('open_screen_tags', 'screen_bitmap_drop', 'screen_bitmap_in', 'm68k_screen_bitmap_flush')
 
 
 def prepare(source, output):
@@ -71,6 +71,9 @@ def prepare(source, output):
     found.sort()
     prototypes = ['static ULONG open_screen(struct M68KEmuContext *ctx, '
                   'const struct screen_req *r, struct TagItem *more);']
+    if any(name == 'open_screen_tags' for _, name, _ in found):
+        prototypes.append('static ULONG open_screen_tags(struct M68KEmuContext *ctx, '
+                          'ULONG ns, ULONG state);')
     (output / 'screen.inc').write_text(
         request[0] + '\n' + '\n'.join(prototypes) + '\n' +
         '\n'.join(body for _, _, body in found))

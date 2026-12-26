@@ -82,6 +82,7 @@ typedef APTR DisplayInfoHandle;
 #define INVALID_ID ~0
 #define CUSTOMSCREEN 0x000F
 #define CUSTOMBITMAP 0x0040
+#define NS_EXTENDED  0x1000
 #define BMA_DEPTH 4
 #define FS_NORMAL 0
 #define FSF_BOLD 0x02
@@ -143,6 +144,7 @@ static const struct FxMode { ULONG id; WORD w, h; UWORD maxdepth, notavail; } fx
 /* what the native side saw */
 static struct FxSeen {
     unsigned opens;                 /* OpenScreenTags calls */
+    char pub_name[32];              /* SA_PubName, from the program's own tags */
     BOOL has_id;
     ULONG id;
     IPTR width, height, depth;
@@ -308,6 +310,10 @@ static struct Screen *fx_open_screen_tags(const void *ns, const IPTR *tags)
             break;
         }
         }
+    if (tags[0] == TAG_MORE)
+        for (const struct TagItem *t = (const struct TagItem *)tags[1]; t && t->ti_Tag != TAG_DONE; t++)
+            if (t->ti_Tag == SA_PubName)
+                snprintf(fx_seen.pub_name, sizeof(fx_seen.pub_name), "%s", (const char *)t->ti_Data);
     return fx_open_ok ? &fx_screen : NULL;
 }
 #define OpenScreenTags(ns, ...) fx_open_screen_tags((ns), (const IPTR[]){ __VA_ARGS__ })
@@ -641,6 +647,26 @@ int main(void)
         fx_tags(t, 2);
         fx_call(0, TRUE);
         CHECK(fx_topaz() && fx_seen.font_opens == 0 && fx_seen.disk_font_opens == 0);
+    }
+    /* an ExtNewScreen: OpenScreen reads the tag list behind the NewScreen,
+       and only when the type says there is one */
+    fx_textattr("DOPUS.1", 0, 0);
+    {
+        const ULONG t[] = { SA_PubName, FX_NAME, SA_DisplayID, 0x00100002u };
+        fx_tags(t, 4);
+        fx_newscreen(1024, 768, 8, 0);
+        fx_put16(FX_NS + 14, CUSTOMSCREEN | NS_EXTENDED);
+        fx_put32(FX_NS + FX_NS_SIZE, FX_TAGS);
+        fx_call(FX_NS, FALSE);
+        EXPECT(TRUE, 0x00100002u, 1024, 768, 24);
+        CHECK(!strcmp(fx_seen.pub_name, "DOPUS.1"));
+        fx_put16(FX_NS + 14, CUSTOMSCREEN);
+        fx_call(FX_NS, FALSE);
+        CHECK(!fx_seen.pub_name[0]);
+        fx_put16(FX_NS + 14, CUSTOMSCREEN | NS_EXTENDED);
+        fx_put32(FX_NS + FX_NS_SIZE, 0);
+        fx_call(FX_NS, FALSE);
+        CHECK(!fx_seen.pub_name[0]);
     }
     /* a screen that opens: the program gets its Screen, and the font is
        closed after the native open */

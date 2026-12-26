@@ -25,6 +25,11 @@ def fixture_source(source):
     parts.append(request[0])
     parts.append('static ULONG open_screen(struct M68KEmuContext *ctx, const struct screen_req *r, '
                  'struct TagItem *more);')
+    # the tag list part, where the tree shares it between both thunks
+    shared = [name for name in ('open_screen_tags',)
+              if re.search(r'(?m)^static [^\n;]*\b' + name + r'\s*\(', text)]
+    if shared:
+        parts.append('static ULONG open_screen_tags(struct M68KEmuContext *ctx, ULONG ns, ULONG state);')
     parts.append(extract_function(thunks, 'textattr_in'))
     # helpers that choose the mode, where the tree has them
     for name in ('screen_mode_size', 'screen_mode_pick'):
@@ -32,7 +37,7 @@ def fixture_source(source):
             parts.append(extract_function(thunks, name))
     parts.extend(extract_function(thunks, name) for name in (
         'newscreen_in', 'open_screen', 'thunk_intuition_OpenScreen',
-        'thunk_intuition_OpenScreenTagList'))
+        'thunk_intuition_OpenScreenTagList', *shared))
     return '\n'.join(parts) + '\n'
 
 
