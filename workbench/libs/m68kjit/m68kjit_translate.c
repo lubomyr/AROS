@@ -4026,8 +4026,9 @@ static LONG fpu_execute(struct M68KEngCPU *owner, struct M68KEngFPUStep *step, s
         default:
             return M68KENG_ERR_UNSUPPORTED;
         }
-        if (operation == FP_TST && fp)
-            return M68KENG_ERR_UNSUPPORTED;
+        /* The 68881 and 68040 ignore the destination field of FTST, and
+           assemblers fill it in: IBrowse's javascript.library has
+           FTST.X FP6 as F200 1B3A. */
         if (operation == FP_INT || operation == FP_INTRZ)
             possible |= FP_INEX2;
         else if (operation != FP_CMP && operation != FP_TST)

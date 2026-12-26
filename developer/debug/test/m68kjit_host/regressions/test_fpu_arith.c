@@ -383,7 +383,6 @@ static void t_fpu_arith_decline(void)
         {0xF210, 0x4CA2}, /* Packed input. */
         {0xF208, 0x40A2}, /* An direct. */
         {0xF200, 0x48A2}, /* .X from Dn. */
-        {0xF200, 0x00BA}, /* FTST with nonzero reserved destination field. */
         {0xF200, 0x00C2}  /* Reserved operation. */
     };
     struct M m;
@@ -423,6 +422,25 @@ static void t_fpu_arith_decline(void)
         CHECK(reg(m.c, R_A(0)) == L_DATA + 12);
         want.fp_sign_exp[1] = 0x3FFF;
         want.fp_significand[1] = UINT64_C(1) << 63;
+        want.fpiar = L_ENTRY;
+        expect_fpu(m.c, &want);
+    }
+    /* FTST ignores its destination field: FTST.X FP6 with FP6, and with
+       FP1, there. No register changes. */
+    for (unsigned i = 0; i < 2; i++)
+    {
+        struct M68KEngFPUState want = fpu_reset;
+        const UWORD code[] = {0xF200, i ? 0x18BA : 0x1B3A};
+        struct M68KEngExit x;
+
+        want.fp_sign_exp[1] = 0x3FFF;
+        want.fp_significand[1] = UINT64_C(1) << 63;
+        want.fp_sign_exp[6] = 0xBFFF;
+        want.fp_significand[6] = UINT64_C(1) << 63;
+        CHECK(ops->fpu_set_state(m.c, &want) == M68KENG_OK);
+        x = one(&m, code, 2, 1);
+        CHECK(x.reason == M68KENG_STOP_BUDGET && x.retired == 1);
+        want.fpsr = 1u << 27;  /* N */
         want.fpiar = L_ENTRY;
         expect_fpu(m.c, &want);
     }
