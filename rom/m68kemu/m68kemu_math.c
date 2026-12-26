@@ -326,9 +326,13 @@ const struct M68KLibThunkSet m68kemu_wb_lib = { "workbench.library", wb_tab, N(w
    pointers; they are translated here. The rest stay generated. */
 #include <libraries/commodities.h>
 #include <proto/commodities.h>
+#include <devices/inputevent.h>
+#include <devices/keymap.h>
+#include <string.h>
 
 /* thunks.c */
 APTR shadow_lookup(struct M68KEmuContext *ctx, ULONG m68k_addr);
+void m68k_window_flags_in(struct M68KEmuContext *ctx);
 
 static APTR cx_str(struct M68KEmuContext *ctx, ULONG a)
 {
@@ -435,8 +439,227 @@ static IPTR cx_Create(struct M68KEmuContext *ctx, void *cpu)
     return cx_finish_create(ctx, handle, co, port);
 }
 
+/* An InputXpression has the same 12 bytes on both sides, but its words are
+   big-endian in program memory. */
+#define M68K_SIZEOF_IX 12
+
+static BOOL cx_ix_in(struct M68KEmuContext *ctx, ULONG a, IX *ix)
+{
+    if (!m68k_in_mem(ctx, a, M68K_SIZEOF_IX))
+        return FALSE;
+    ix->ix_Version   = ctx->mem[a];
+    ix->ix_Class     = ctx->mem[a + 1];
+    ix->ix_Code      = m68k_read16(ctx, a + 2);
+    ix->ix_CodeMask  = m68k_read16(ctx, a + 4);
+    ix->ix_Qualifier = m68k_read16(ctx, a + 6);
+    ix->ix_QualMask  = m68k_read16(ctx, a + 8);
+    ix->ix_QualSame  = m68k_read16(ctx, a + 10);
+    return TRUE;
+}
+
+/* A 68k InputEvent is 22 bytes: ie_NextEvent, class, subclass, code,
+   qualifier, a 4-byte position or address, and the time stamp. */
+#define M68K_SIZEOF_IE 22
+
+union cx_payload
+{
+    struct IEPointerPixel pixel;
+    struct IEPointerTablet tablet;
+    struct IENewTablet newtablet;
+};
+
+/* FALSE if the event points at something that can't be given to native code */
+static BOOL cx_event_in(struct M68KEmuContext *ctx, ULONG a, struct InputEvent *ie, union cx_payload *p)
+{
+    ULONG data;
+
+    memset(ie, 0, sizeof(*ie));
+    ie->ie_Class     = ctx->mem[a + 4];
+    ie->ie_SubClass  = ctx->mem[a + 5];
+    ie->ie_Code      = m68k_read16(ctx, a + 6);
+    ie->ie_Qualifier = m68k_read16(ctx, a + 8);
+    ie->ie_TimeStamp.tv_secs  = m68k_read32(ctx, a + 14);
+    ie->ie_TimeStamp.tv_micro = m68k_read32(ctx, a + 18);
+
+    if (ie->ie_Class == IECLASS_RAWKEY)
+    {
+        ie->ie_Prev1DownCode = ctx->mem[a + 10];
+        ie->ie_Prev1DownQual = ctx->mem[a + 11];
+        ie->ie_Prev2DownCode = ctx->mem[a + 12];
+        ie->ie_Prev2DownQual = ctx->mem[a + 13];
+        return TRUE;
+    }
+    if (ie->ie_Class != IECLASS_NEWPOINTERPOS || ie->ie_SubClass == IESUBCLASS_COMPATIBLE)
+    {
+        if (ie->ie_Class == IECLASS_RAWMOUSE || ie->ie_Class == IECLASS_POINTERPOS ||
+            ie->ie_Class == IECLASS_NEWMOUSE || ie->ie_Class == IECLASS_NEWPOINTERPOS)
+        {
+            ie->ie_X = (WORD)m68k_read16(ctx, a + 10);
+            ie->ie_Y = (WORD)m68k_read16(ctx, a + 12);
+            return TRUE;
+        }
+        /* The other classes name an object, which stays with the program */
+        return m68k_read32(ctx, a + 10) == 0;
+    }
+
+    memset(p, 0, sizeof(*p));
+    ie->ie_EventAddress = p;
+    data = m68k_read32(ctx, a + 10);
+    switch (ie->ie_SubClass)
+    {
+    case IESUBCLASS_PIXEL:
+        if (!m68k_in_mem(ctx, data, 8))
+            return FALSE;
+        p->pixel.iepp_Screen = (struct Screen *)shadow_lookup(ctx, m68k_read32(ctx, data));
+        p->pixel.iepp_Position.X = (WORD)m68k_read16(ctx, data + 4);
+        p->pixel.iepp_Position.Y = (WORD)m68k_read16(ctx, data + 6);
+        return p->pixel.iepp_Screen != NULL;
+    case IESUBCLASS_TABLET:
+        if (!m68k_in_mem(ctx, data, 10))
+            return FALSE;
+        p->tablet.iept_Range.X  = m68k_read16(ctx, data);
+        p->tablet.iept_Range.Y  = m68k_read16(ctx, data + 2);
+        p->tablet.iept_Value.X  = m68k_read16(ctx, data + 4);
+        p->tablet.iept_Value.Y  = m68k_read16(ctx, data + 6);
+        p->tablet.iept_Pressure = (WORD)m68k_read16(ctx, data + 8);
+        return TRUE;
+    case IESUBCLASS_NEWTABLET:
+        if (!m68k_in_mem(ctx, data, 32))
+            return FALSE;
+        /* the callback and the tags stay with the program */
+        p->newtablet.ient_ScaledX = m68k_read16(ctx, data + 4);
+        p->newtablet.ient_ScaledY = m68k_read16(ctx, data + 6);
+        p->newtablet.ient_ScaledXFraction = m68k_read16(ctx, data + 8);
+        p->newtablet.ient_ScaledYFraction = m68k_read16(ctx, data + 10);
+        p->newtablet.ient_TabletX = m68k_read32(ctx, data + 12);
+        p->newtablet.ient_TabletY = m68k_read32(ctx, data + 16);
+        p->newtablet.ient_RangeX  = m68k_read32(ctx, data + 20);
+        p->newtablet.ient_RangeY  = m68k_read32(ctx, data + 24);
+        return p->newtablet.ient_RangeX && p->newtablet.ient_RangeY;
+    }
+    return FALSE;
+}
+
+/* -114: SetTranslate(A0=translator, A1=events). The object keeps the pointer
+   it is given, and the events are the program's: as with CreateCxObj(), the
+   translation is NULL, which swallows the message. */
+static IPTR cx_SetTranslate(struct M68KEmuContext *ctx, void *cpu)
+{
+    if (M68KEmu_GetA(cpu, 1))
+        m68k_log(ctx, "%s: a commodities translation to other events is not supported yet",
+                 ctx->program_name[0] ? ctx->program_name : "68k program");
+    SetTranslate(m68k_to_host_or_shadow(ctx, M68KEmu_GetA(cpu, 0)), NULL);
+    return 0;
+}
+
+/* -126: SetFilterIX(A0=filter, A1=ix) */
+static IPTR cx_SetFilterIX(struct M68KEmuContext *ctx, void *cpu)
+{
+    IX ix;
+
+    if (cx_ix_in(ctx, M68KEmu_GetA(cpu, 1), &ix))
+        SetFilterIX(m68k_to_host_or_shadow(ctx, M68KEmu_GetA(cpu, 0)), &ix);
+    return 0;
+}
+
+/* -132: ParseIX(A0=description, A1=ix) */
+static IPTR cx_ParseIX(struct M68KEmuContext *ctx, void *cpu)
+{
+    ULONG a = M68KEmu_GetA(cpu, 1);
+    LONG result;
+    IX ix;
+
+    if (!m68k_write_allowed(ctx, a) || !cx_ix_in(ctx, a, &ix))
+        return (IPTR)-2;
+    result = ParseIX(cx_str(ctx, M68KEmu_GetA(cpu, 0)), &ix);
+    ctx->mem[a]     = ix.ix_Version;
+    ctx->mem[a + 1] = ix.ix_Class;
+    m68k_write16(ctx, a + 2, ix.ix_Code);
+    m68k_write16(ctx, a + 4, ix.ix_CodeMask);
+    m68k_write16(ctx, a + 6, ix.ix_Qualifier);
+    m68k_write16(ctx, a + 8, ix.ix_QualMask);
+    m68k_write16(ctx, a + 10, ix.ix_QualSame);
+    return (IPTR)result;
+}
+
+/* -174: InvertKeyMap(D0=ansiCode, A0=event, A1=km). ie_NextEvent is left
+   alone, as the native function does. */
+static IPTR cx_InvertKeyMap(struct M68KEmuContext *ctx, void *cpu)
+{
+    ULONG a = M68KEmu_GetA(cpu, 0), km = M68KEmu_GetA(cpu, 1);
+    struct KeyMap *native_km = km ? (struct KeyMap *)shadow_lookup(ctx, km) : NULL;
+    struct InputEvent ie;
+
+    /* a keymap in program memory has another layout */
+    if ((km && !native_km) || !m68k_in_mem(ctx, a, M68K_SIZEOF_IE) || !m68k_write_allowed(ctx, a))
+        return FALSE;
+    memset(&ie, 0, sizeof(ie));
+    if (!InvertKeyMap(M68KEmu_GetD(cpu, 0), &ie, native_km))
+        return FALSE;
+    ctx->mem[a + 4] = ie.ie_Class;
+    ctx->mem[a + 5] = ie.ie_SubClass;
+    m68k_write16(ctx, a + 6, ie.ie_Code);
+    m68k_write16(ctx, a + 8, ie.ie_Qualifier);
+    ctx->mem[a + 10] = ie.ie_Prev1DownCode;
+    ctx->mem[a + 11] = ie.ie_Prev1DownQual;
+    ctx->mem[a + 12] = ie.ie_Prev2DownCode;
+    ctx->mem[a + 13] = ie.ie_Prev2DownQual;
+    m68k_write32(ctx, a + 14, ie.ie_TimeStamp.tv_secs);
+    m68k_write32(ctx, a + 18, ie.ie_TimeStamp.tv_micro);
+    return TRUE;
+}
+
+/* -180: AddIEvents(A0=events). Commodities copies every event before it
+   returns, so they are translated and passed on one by one. */
+#define CX_MAX_EVENTS 256   /* a chain that loops ends here */
+static IPTR cx_AddIEvents(struct M68KEmuContext *ctx, void *cpu)
+{
+    ULONG a = M68KEmu_GetA(cpu, 0);
+
+    /* Directory Opus changes WFLG_RMBTRAP and then sends the click again */
+    m68k_window_flags_in(ctx);
+    for (int n = 0; n < CX_MAX_EVENTS && m68k_in_mem(ctx, a, M68K_SIZEOF_IE); n++)
+    {
+        struct InputEvent ie;
+        union cx_payload payload;
+
+        if (cx_event_in(ctx, a, &ie, &payload))
+            AddIEvents(&ie);
+        a = m68k_read32(ctx, a);
+    }
+    return 0;
+}
+
+/* -204: MatchIX(A0=event, A1=ix) */
+static IPTR cx_MatchIX(struct M68KEmuContext *ctx, void *cpu)
+{
+    ULONG a = M68KEmu_GetA(cpu, 0);
+    struct InputEvent ie, *event = &ie;
+    IX ix;
+
+    if (!cx_ix_in(ctx, M68KEmu_GetA(cpu, 1), &ix))
+        return FALSE;
+    if (m68k_in_mem(ctx, a, M68K_SIZEOF_IE))
+    {
+        /* only these are compared */
+        memset(&ie, 0, sizeof(ie));
+        ie.ie_Class     = ctx->mem[a + 4];
+        ie.ie_Code      = m68k_read16(ctx, a + 6);
+        ie.ie_Qualifier = m68k_read16(ctx, a + 8);
+    }
+    else if (!(event = m68k_to_host_or_shadow(ctx, a)))     /* from CxMsgData() */
+        return FALSE;
+    return (IPTR)MatchIX(event, &ix);
+}
+
 const struct M68KThunkEntry m68kemu_cx_manual[] = {
     { 30, cx_Create },
     { 36, cx_Broker },
+    { 114, cx_SetTranslate },
+    { 126, cx_SetFilterIX },
+    { 132, cx_ParseIX },
+    { 174, cx_InvertKeyMap },
+    { 180, cx_AddIEvents },
+    { 204, cx_MatchIX },
 };
-const ULONG m68kemu_cx_manual_count = 2;
+const ULONG m68kemu_cx_manual_count = 8;
