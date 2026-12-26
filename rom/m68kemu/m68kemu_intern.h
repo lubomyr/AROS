@@ -536,6 +536,7 @@ struct M68KEmuContext
         ULONG stream_handle[3];
         UBYTE curdir_valid;
         BPTR  curdir_native;
+        BPTR  homedir_native;          /* pr_HomeDir as last given to the program */
         UBYTE exec_task;               /* program-owned Task backed by a native Process */
         ULONG child_stack_lower, child_stack_upper;   /* a 68k child's allocated stack */
     } shadow_map[M68KEMU_MAX_SHADOWS];
@@ -678,6 +679,7 @@ void  m68k_watchdog_start(struct M68KEmuContext *ctx);
 void  m68k_log(struct M68KEmuContext *ctx, const char *fmt, ...);
 void  m68k_log_info(struct M68KEmuContext *ctx, const char *fmt, ...);
 void  m68k_sync_windowptr(struct M68KEmuContext *ctx);
+void  m68k_sync_homedir(struct M68KEmuContext *ctx);
 ULONG M68KEmu_GetVBR(void *cpu);
 ULONG M68KEmu_Call68k(struct M68KEmuContext *ctx, void *outer_cpu, ULONG entry, const ULONG regs[15]);
 BOOL  M68KEmu_CallBlitNode(struct M68KEmuContext *ctx, void *outer_cpu, ULONG entry,

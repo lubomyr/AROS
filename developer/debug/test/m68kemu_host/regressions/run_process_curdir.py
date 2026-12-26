@@ -61,7 +61,7 @@ def prepare(root, output):
         )) +
         definitions(offsets_text, (
             'M68K_SIZEOF_PROCESS', 'M68K_SIZEOF_CLI',
-            'M68K_PR_MSGPORT', 'M68K_PR_CURRENTDIR',
+            'M68K_PR_MSGPORT', 'M68K_PR_CURRENTDIR', 'M68K_PR_HOMEDIR',
             'M68K_PR_CIS', 'M68K_PR_COS', 'M68K_PR_CES',
             'M68K_PR_CLI', 'M68K_PR_ARGUMENTS',
             'M68K_CLI_DEFAULTSTACK', 'M68K_CLI_MODULE', 'M68K_CLI_COMMANDNAME',
@@ -97,7 +97,7 @@ def prepare(root, output):
         prod += function(runtime, fn)
 
     prod += function(shadow, 'm68k_process_streams')
-    for fn in ('m68k_process_curdir', 'm68k_process_curdir_selected'):
+    for fn in ('m68k_process_curdir', 'm68k_sync_homedir', 'm68k_process_curdir_selected'):
         if re.search(r'(?m)^void\s+' + fn + r'\s*\(', shadow_text):
             prod += function(shadow, fn)
 

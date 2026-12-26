@@ -19,7 +19,7 @@ using BPTR = uintptr_t;
 struct Node { UBYTE ln_Type; BYTE ln_Pri; const char *ln_Name; };
 struct Task { Node tc_Node; void *tc_UserData; };
 struct MsgPort { int unused; };
-struct Process { Task pr_Task; BPTR pr_CLI, pr_CIS, pr_COS, pr_CES, pr_CurrentDir; MsgPort pr_MsgPort; };
+struct Process { Task pr_Task; BPTR pr_CLI, pr_CIS, pr_COS, pr_CES, pr_CurrentDir, pr_HomeDir; MsgPort pr_MsgPort; };
 struct TagItem { ULONG ti_Tag; IPTR ti_Data; };
 struct M68KStructLayout { UWORD shadow_type; };
 struct Library { unsigned lib_OpenCnt; };
@@ -48,7 +48,7 @@ struct M68KEmuContext
         void *native_ptr;
         UWORD type;
         UBYTE streams_valid, saved_addr_only, exec_task, curdir_valid;
-        BPTR curdir_native;
+        BPTR curdir_native, homedir_native;
         BPTR stream_native[3];
         ULONG stream_handle[3], child_stack_lower, child_stack_upper;
     } shadow_map[M68KEMU_MAX_SHADOWS];

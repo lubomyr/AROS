@@ -290,6 +290,15 @@ void m68k_process_curdir(struct M68KEmuContext *ctx, ULONG mproc, struct Task *t
     if (e == ctx->num_shadows || ctx->shadow_map[e].exec_task)
         return;
     proc = (struct Process *)task;
+    /* Programs read pr_HomeDir to learn whether PROGDIR: can be used. An
+       unchanged native lock leaves a value the program wrote there itself. */
+    native = proc->pr_HomeDir;
+    if (ctx->shadow_map[e].homedir_native != native)
+    {
+        handle = m68k_lock_current_unchanged(ctx, native);
+        m68k_write32(ctx, mproc + M68K_PR_HOMEDIR, handle);
+        ctx->shadow_map[e].homedir_native = native;
+    }
     native = proc->pr_CurrentDir;
     if (ctx->shadow_map[e].curdir_valid &&
         ctx->shadow_map[e].curdir_native == native)
@@ -298,6 +307,40 @@ void m68k_process_curdir(struct M68KEmuContext *ctx, ULONG mproc, struct Task *t
     m68k_write32(ctx, mproc + M68K_PR_CURRENTDIR, handle);
     ctx->shadow_map[e].curdir_valid = TRUE;
     ctx->shadow_map[e].curdir_native = native;
+}
+
+/* A process made with CreateProc() has no program directory. A program can
+   give it one by writing a lock it owns to pr_HomeDir. DOS reads the native
+   process, so the lock goes there before a DOS call, and it is then the
+   process's to free, as with SetProgramDir(). */
+void m68k_sync_homedir(struct M68KEmuContext *ctx)
+{
+    struct Task *task = FindTask(NULL);
+    const struct M68KStructLayout *tl;
+    BPTR lock;
+    ULONG v, i;
+    UWORD e;
+
+    if (task->tc_Node.ln_Type != NT_PROCESS || ((struct Process *)task)->pr_HomeDir ||
+        !(tl = shadow_find_layout("Task")))
+        return;
+    for (e = 0; e < ctx->num_shadows; e++)
+        if (!ctx->shadow_map[e].saved_addr_only && ctx->shadow_map[e].native_ptr == task &&
+            ctx->shadow_map[e].type == tl->shadow_type)
+            break;
+    if (e == ctx->num_shadows || ctx->shadow_map[e].exec_task)
+        return;
+    v = m68k_read32(ctx, ctx->shadow_map[e].m68k_addr + M68K_PR_HOMEDIR);
+    i = (v - M68KEMU_HANDLE_BASE) / 4;
+    if (v < M68KEMU_HANDLE_BASE || !ctx->handles || i >= ctx->num_handles ||
+        ctx->handle_lock[i] != M68KEMU_LOCK_OWNED || !(lock = m68k_bptr_in(ctx, v)))
+        return;
+    SetProgramDir(lock);
+    if (ctx->handle_owned[i] > 1)
+        ctx->handle_owned[i]--;
+    else
+        ctx->handle_lock[i] = M68KEMU_LOCK_BORROWED;
+    ctx->shadow_map[e].homedir_native = lock;
 }
 
 /* CurrentDir() chose a directory for this Process: if the process already

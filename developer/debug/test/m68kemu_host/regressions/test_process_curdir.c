@@ -228,6 +228,7 @@ struct M68KEmuContext {
         ULONG stream_handle[3];
         UBYTE curdir_valid, exec_task;
         BPTR  curdir_native;
+        BPTR  homedir_native;
     } shadow_map[M68KEMU_MAX_SHADOWS];
     UWORD num_shadows;
     BOOL shadow_full_logged;
@@ -891,6 +892,55 @@ static void test_spawned_curdir_and_foreign_isolation(void)
     CHECK(mtask != 0 && m68k_read32(&ctx, mtask + M68K_PR_CURRENTDIR) == 0,
           "plain NT_TASK leaves pr_CurrentDir 0");
 
+    free(ctx.handles);
+}
+
+/* pr_HomeDir: the program sees its process's directory, and a lock it owns
+   and writes to a process without one becomes that process's. */
+static void test_program_dir_field(void)
+{
+    struct M68KEmuContext ctx;
+    struct Process parent, child;
+    struct FileLock fl_home, fl_dup;
+    BPTR l_home, l_dup;
+    ULONG mproc, h_dup;
+    BOOL ok;
+
+    memset(&fl_home, 0, sizeof(fl_home)); fl_home.fl_Access = SHARED_LOCK;
+    memset(&fl_dup, 0, sizeof(fl_dup));   fl_dup.fl_Access = SHARED_LOCK;
+    l_home = MKBADDR(&fl_home);
+    l_dup = MKBADDR(&fl_dup);
+    memset(&parent, 0, sizeof(parent));
+    parent.pr_Task.tc_Node.ln_Type = NT_PROCESS;
+    parent.pr_HomeDir = l_home;
+    memset(&child, 0, sizeof(child));
+    child.pr_Task.tc_Node.ln_Type = NT_PROCESS;
+
+    init_ctx(&ctx, &parent);
+    g_current_task = &parent.pr_Task;
+    m68k_ts_main(&ctx);
+    mproc = m68k_process_of(&ctx, &parent.pr_Task);
+    CHECK(m68k_lock_read(&ctx, m68k_read32(&ctx, mproc + M68K_PR_HOMEDIR), &ok) == l_home && ok,
+          "pr_HomeDir holds a handle of the process's program directory");
+
+    h_dup = m68k_lock_out(&ctx, l_dup);
+    m68k_write32(&ctx, mproc + M68K_PR_HOMEDIR, h_dup);
+    m68k_sync_homedir(&ctx);
+    CHECK(parent.pr_HomeDir == l_home, "a program directory DOS has is not replaced");
+
+    g_current_task = &child.pr_Task;
+    m68k_ts(&ctx);
+    mproc = m68k_process_of(&ctx, &child.pr_Task);
+    CHECK(m68k_read32(&ctx, mproc + M68K_PR_HOMEDIR) == 0, "a process without a program directory has 0");
+    m68k_write32(&ctx, mproc + M68K_PR_HOMEDIR, 0x12345678u);
+    m68k_sync_homedir(&ctx);
+    CHECK(child.pr_HomeDir == BNULL, "a value that is no lock is not passed on");
+    m68k_write32(&ctx, mproc + M68K_PR_HOMEDIR, h_dup);
+    m68k_sync_homedir(&ctx);
+    CHECK(child.pr_HomeDir == l_dup, "an owned lock written to pr_HomeDir becomes the program directory");
+    CHECK(m68k_lock_in(&ctx, h_dup, &ok) == BNULL && !ok, "that lock is the process's to free then");
+    CHECK(m68k_process_of(&ctx, &child.pr_Task) == mproc &&
+          m68k_read32(&ctx, mproc + M68K_PR_HOMEDIR) == h_dup, "FindTask() keeps the handle");
     free(ctx.handles);
 }
 
@@ -2263,6 +2313,7 @@ static void test_reused_first_task_curdir(void)
 int main(void)
 {
     test_spawned_curdir_and_foreign_isolation();
+    test_program_dir_field();
     test_caller_process_path();
     test_createproc_and_unlock_installed();
     test_createnewproc_and_teardown_guarantees();

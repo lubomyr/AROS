@@ -1825,6 +1825,8 @@ public:
                     return;
                 }
                 m68k_sync_windowptr(ctx);
+                if (lib->name[0] == 'd' && !strcmp(lib->name, "dos.library"))
+                    m68k_sync_homedir(ctx);
 
                 /* CacheClearU(), CacheClearE(), CacheControl(): the program
                    says it wrote code, an engine translates it again */

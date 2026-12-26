@@ -78,6 +78,7 @@
 #define M68K_PR_CES                 224
 #define M68K_PR_CLI                 172
 #define M68K_PR_WINDOWPTR           184
+#define M68K_PR_HOMEDIR             188
 #define M68K_PR_MSGPORT             92
 #define M68K_PR_ARGUMENTS           204
 #define M68K_PR_PAD                 126
