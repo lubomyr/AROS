@@ -7689,7 +7689,8 @@ static void gadget_free_one(struct Gadget *g)
         if ((g->GadgetType & GTYP_GTYPEMASK) == GTYP_STRGADGET && g->SpecialInfo)
             FreeMem(g->SpecialInfo, sizeof(struct StringInfo));
         if (g->GadgetRender) { if (img) image_free(g->GadgetRender); else border_free(g->GadgetRender); }
-        if (g->SelectRender) { if (g->Flags & GFLG_GADGHIMAGE) image_free(g->SelectRender); else border_free(g->SelectRender); }
+        /* GFLG_GADGIMAGE tells the kind of both renders, as when they were made */
+        if (g->SelectRender) { if (img) image_free(g->SelectRender); else border_free(g->SelectRender); }
     }
     if (g->GadgetText) { free_intuitext_chain(g->GadgetText); FreeMem(g->GadgetText, sizeof(struct IntuiText)); }
     FreeMem(g, sizeof(struct Gadget));
@@ -8482,6 +8483,27 @@ static void window_gadgets_sync(struct M68KEmuContext *ctx, ULONG mw, struct Win
     m68k_write32(ctx, link, 0);
 }
 
+/* A program may add gadgets that are still in the window: classic Intuition
+   just links them again. Their copies are linked in the window's native list,
+   so take them out first; they are then made anew from the program's gadgets. */
+static void gadgets_readd(struct M68KEmuContext *ctx, struct Window *w, ULONG mg, LONG n)
+{
+    ULONG guard = 0;
+
+    for (; mg && n-- != 0 && guard++ < M68KEMU_MAX_GADGETS; mg = m68k_read32(ctx, mg + M68K_GAD_NEXT))
+    {
+        struct Gadget *g = gadget_native(ctx, mg), *in;
+
+        for (in = g ? w->FirstGadget : NULL; in && in != g; in = in->NextGadget)
+            ;
+        if (in)
+        {
+            RemoveGadget(w, g);
+            gadget_unmap(ctx, g);
+        }
+    }
+}
+
 /* -438: AddGList(A0=window, A1=gadget, D0=position, D1=numGad, A2=requester) */
 static IPTR thunk_intuition_AddGList_t(struct M68KEmuContext *ctx, void *cpu)
 {
@@ -8491,8 +8513,11 @@ static IPTR thunk_intuition_AddGList_t(struct M68KEmuContext *ctx, void *cpu)
     /* a GadTools list is already linked natively, with gadgets the m68k mirror skips */
     if (g)
         gt_generic_in(ctx, THUNK_A(1));
-    else
-        g = w ? gadgets_from_m68k(ctx, THUNK_A(1), n) : NULL;
+    else if (w)
+    {
+        gadgets_readd(ctx, w, THUNK_A(1), n);
+        g = gadgets_from_m68k(ctx, THUNK_A(1), n);
+    }
     if (ctx->trace_calls)
         bug("[m68kemu] AddGList window %08lx (%p) first %08lx n %ld -> native %p\n",
             (unsigned long)THUNK_A(0), w, (unsigned long)THUNK_A(1), (long)n, g);
@@ -8506,9 +8531,12 @@ static IPTR thunk_intuition_AddGList_t(struct M68KEmuContext *ctx, void *cpu)
 static IPTR thunk_intuition_AddGadget_t(struct M68KEmuContext *ctx, void *cpu)
 {
     struct Window *w = (struct Window *)shadow_lookup(ctx, THUNK_A(0));
-    struct Gadget *g = w ? gadgets_from_m68k(ctx, THUNK_A(1), 1) : NULL;
+    struct Gadget *g;
     LONG r;
-    if (!g) return (IPTR)-1;
+
+    if (!w) return (IPTR)-1;
+    gadgets_readd(ctx, w, THUNK_A(1), 1);
+    if (!(g = gadgets_from_m68k(ctx, THUNK_A(1), 1))) return (IPTR)-1;
     r = AddGadget(w, g, (LONG)(WORD)THUNK_D(0));
     window_gadgets_sync(ctx, THUNK_A(0), w);
     return (IPTR)r;
