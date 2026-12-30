@@ -807,6 +807,14 @@ test-rawdofmt-args:
 
 .PHONY: test-rawdofmt-args
 
+# exec.library calls that preserve all registers, D0 too.
+test: test-exec-preserved-d0
+
+test-exec-preserved-d0:
+	$(PYTHON) "$(TEST_DIR)/regressions/run_exec_preserved_d0.py"
+
+.PHONY: test-exec-preserved-d0
+
 # Graphics pen ownership through context destruction.
 RELEASE_PENS_ARGS ?=
 test: test-release-pens test-release-pens-sanitize

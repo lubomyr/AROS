@@ -1064,15 +1064,16 @@ static IPTR thunk_exec_RawDoFmt(struct M68KEmuContext *ctx, void *cpu)
 }
 
 /* The program's semaphores live in its memory and work between its tasks
-   (m68kemu_tasks.c); a system semaphore it found is used natively */
+   (m68kemu_tasks.c); a system semaphore it found is used natively.
+   Obtain and release preserve all registers, D0 too. */
 /* -558: InitSemaphore(A0=semaphore) */
 static IPTR thunk_exec_InitSemaphore(struct M68KEmuContext *ctx, void *cpu) { m68k_sem_init(ctx, THUNK_A(0)); return 0; }
 
 /* -564: ObtainSemaphore(A0=semaphore) */
-static IPTR thunk_exec_ObtainSemaphore(struct M68KEmuContext *ctx, void *cpu) { m68k_sem_obtain(ctx, THUNK_A(0), FALSE, FALSE); return 0; }
+static IPTR thunk_exec_ObtainSemaphore(struct M68KEmuContext *ctx, void *cpu) { m68k_sem_obtain(ctx, THUNK_A(0), FALSE, FALSE); return THUNK_D(0); }
 
 /* -570: ReleaseSemaphore(A0=semaphore) */
-static IPTR thunk_exec_ReleaseSemaphore(struct M68KEmuContext *ctx, void *cpu) { m68k_sem_release(ctx, THUNK_A(0)); return 0; }
+static IPTR thunk_exec_ReleaseSemaphore(struct M68KEmuContext *ctx, void *cpu) { m68k_sem_release(ctx, THUNK_A(0)); return THUNK_D(0); }
 
 /* -576: AttemptSemaphore(A0) */
 static IPTR thunk_exec_AttemptSemaphore(struct M68KEmuContext *ctx, void *cpu) { return m68k_sem_obtain(ctx, THUNK_A(0), FALSE, TRUE); }
@@ -1082,7 +1083,7 @@ static IPTR thunk_exec_ObtainSemaphoreList(struct M68KEmuContext *ctx, void *cpu
 static IPTR thunk_exec_ReleaseSemaphoreList(struct M68KEmuContext *ctx, void *cpu) { m68k_sem_list(ctx, THUNK_A(0), FALSE); return 0; }
 
 /* -678: ObtainSemaphoreShared(A0) / -720: AttemptSemaphoreShared(A0) */
-static IPTR thunk_exec_ObtainSemaphoreShared(struct M68KEmuContext *ctx, void *cpu) { m68k_sem_obtain(ctx, THUNK_A(0), TRUE, FALSE); return 0; }
+static IPTR thunk_exec_ObtainSemaphoreShared(struct M68KEmuContext *ctx, void *cpu) { m68k_sem_obtain(ctx, THUNK_A(0), TRUE, FALSE); return THUNK_D(0); }
 static IPTR thunk_exec_AttemptSemaphoreShared(struct M68KEmuContext *ctx, void *cpu) { return m68k_sem_obtain(ctx, THUNK_A(0), TRUE, TRUE); }
 
 /* -600: AddSemaphore(A1) / -606: RemSemaphore(A1): a name table for FindSemaphore */
