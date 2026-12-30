@@ -840,11 +840,15 @@ static IPTR *translate_fmt_args(struct M68KEmuContext *ctx, const char *fmt, ULO
             src += 4;
             native[ai++] = (IPTR)m68k_to_host(ctx, p);
         } else if (*f == 'd' || *f == 'u' || *f == 'x' || *f == 'c' || *f == 'D' || *f == 'U' || *f == 'X') {
+            /* only the decimal ones have a sign: a long is wider here than there */
+            BOOL has_sign = *f == 'd' || *f == 'D';
             if (is_long) {
-                native[ai++] = (IPTR)(LONG)(((ULONG)src[0]<<24)|((ULONG)src[1]<<16)|((ULONG)src[2]<<8)|src[3]);
+                ULONG v = ((ULONG)src[0]<<24)|((ULONG)src[1]<<16)|((ULONG)src[2]<<8)|src[3];
+                native[ai++] = has_sign ? (IPTR)(LONG)v : (IPTR)v;
                 src += 4;
             } else {
-                native[ai++] = (IPTR)(WORD)((src[0]<<8)|src[1]);
+                UWORD v = (UWORD)((src[0]<<8)|src[1]);
+                native[ai++] = has_sign ? (IPTR)(WORD)v : (IPTR)v;
                 src += 2;
             }
         } else {

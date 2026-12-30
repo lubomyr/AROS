@@ -799,6 +799,14 @@ test-locale-formatstring-sanitize:
 
 .PHONY: test-locale-formatstring test-locale-formatstring-sanitize
 
+# exec.library RawDoFmt() from 68k code: signed and unsigned arguments.
+test: test-rawdofmt-args
+
+test-rawdofmt-args:
+	$(PYTHON) "$(TEST_DIR)/regressions/run_rawdofmt_args.py" --cc "$(CC)"
+
+.PHONY: test-rawdofmt-args
+
 # Graphics pen ownership through context destruction.
 RELEASE_PENS_ARGS ?=
 test: test-release-pens test-release-pens-sanitize
