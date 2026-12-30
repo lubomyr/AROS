@@ -62,6 +62,7 @@ def prepare(root, output):
     parts.append('static BOOL requester_gadget_ended(struct M68KEmuContext *ctx, struct Gadget *g)'
                  ' { (void)ctx; (void)g; return 0; }\n'
                  'static void requesters_drop_ended(struct M68KEmuContext *ctx) { (void)ctx; }')
+    parts.append(function(thunks, 'gadget_flags_sync')[0])
     parts.append(function(thunks, 'gadgets_sync_back')[0])
     (output / 'gadget_thunks.inc').write_text('\n\n'.join(accessors + parts) + '\n')
 

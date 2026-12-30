@@ -29,7 +29,7 @@ struct M68KEmuContext {
     IPTR *handles;
     BOOL low_guard;
     UWORD num_shadows, num_requesters;
-    struct { ULONG m68k; void *native; } gadmap[1];
+    struct { ULONG m68k; void *native; UWORD gt, flags; } gadmap[1];
     struct { ULONG m68k_addr; void *native_ptr; UWORD type; } shadow_map[3];
 };
 struct M68KThunkEntry {
@@ -102,7 +102,7 @@ int main(void)
     struct Window window = { 0 };
     struct M68KEmuContext ctx = {
         .mem = memory, .mem_size = sizeof(memory), .num_gadmap = 1, .num_shadows = 3,
-        .gadmap = {{ MAPPED, &gadget }},
+        .gadmap = {{ MAPPED, &gadget, 0, 0 }},
         .shadow_map = {{ WINDOW, &window, WINDOW_SHADOW }, { BOOPSI, &object, SHADOW_BOBJ },
                        { OTHER, &foreign, OTHER_SHADOW }},
     };
@@ -114,6 +114,7 @@ int main(void)
                                   cases[i].gadget == BOOPSI ? &object : NULL;
         BOOL ok;
         memory[MAPPED + M68K_GAD_FLAGS + 1] = HIGHLIGHT | (cases[i].native_result ? 0 : GFLG_SELECTED);
+        ctx.gadmap[0].flags = flags_at(memory, MAPPED);
         memory[BOOPSI + M68K_GAD_FLAGS + 1] = HIGHLIGHT;
         native_result = cases[i].native_result;
         calls = 0;
@@ -133,6 +134,25 @@ int main(void)
             fprintf(stderr, "ActivateGadget case %u failed\n", i + 1);
             ++failures;
         }
+    }
+    /* the program disables its gadget itself while Intuition selects it, then
+       Intuition enables and deselects it: both see each change */
+    memory[MAPPED + M68K_GAD_FLAGS] = 0;
+    memory[MAPPED + M68K_GAD_FLAGS + 1] = HIGHLIGHT;
+    ctx.gadmap[0].flags = HIGHLIGHT;
+    gadget.Flags = GFLG_SELECTED;
+    memory[MAPPED + M68K_GAD_FLAGS] = GFLG_DISABLED >> 8;
+    gadgets_sync_back(&ctx);
+    if (gadget.Flags != (GFLG_SELECTED | GFLG_DISABLED) ||
+        flags_at(memory, MAPPED) != (HIGHLIGHT | GFLG_SELECTED | GFLG_DISABLED)) {
+        fprintf(stderr, "a flag the program set is lost\n");
+        ++failures;
+    }
+    gadget.Flags = 0;
+    gadgets_sync_back(&ctx);
+    if (gadget.Flags || flags_at(memory, MAPPED) != HIGHLIGHT) {
+        fprintf(stderr, "a flag Intuition cleared comes back\n");
+        ++failures;
     }
     printf("ActivateGadget: %u cases, %u failed\n", count, failures);
     return failures != 0;

@@ -304,7 +304,7 @@ struct M68KEmuContext
 
     /* m68k Gadget <-> native copy (AddGList & co translate the list) */
     #define M68KEMU_MAX_GADGETS 256
-    struct { ULONG m68k; APTR native; UWORD gt; ULONG msi; UWORD msi_maxc; STRPTR msi_buffer, msi_undo; } gadmap[M68KEMU_MAX_GADGETS];  /* gt: GadTools kind + 1, GadTools owns the native one */
+    struct { ULONG m68k; APTR native; UWORD gt; UWORD flags; ULONG msi; UWORD msi_maxc; STRPTR msi_buffer, msi_undo; } gadmap[M68KEMU_MAX_GADGETS];  /* gt: GadTools kind + 1, GadTools owns the native one; flags: the state both had last */
     ULONG   num_gadmap;
     struct GTLabels *gt_labels; /* attached listview copies in gfx_owned */
     UWORD   num_requesters;     /* classic Requester twins in the shadow map */

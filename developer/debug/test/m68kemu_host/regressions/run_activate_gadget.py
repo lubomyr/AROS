@@ -48,6 +48,7 @@ def main():
         parts.append('static BOOL requester_gadget_ended(struct M68KEmuContext *ctx, struct Gadget *g)'
                      ' { (void)ctx; (void)g; return FALSE; }\n')
     parts += [extract_function(manual, 'shadow_lookup'),
+              extract_function(manual, 'gadget_flags_sync'),
               extract_function(manual, 'gadgets_sync_back')]
     for path, kind in ((manual, 'manual'), (generated, 'gen')):
         row = vector(path, kind)

@@ -7922,6 +7922,7 @@ static struct Gadget *gadgets_from_m68k(struct M68KEmuContext *ctx, ULONG mg, LO
             ctx->gadmap[ctx->num_gadmap].m68k = mg;
             ctx->gadmap[ctx->num_gadmap].native = g;
             ctx->gadmap[ctx->num_gadmap].gt = 0;
+            ctx->gadmap[ctx->num_gadmap].flags = g->Flags;
             ctx->gadmap[ctx->num_gadmap].msi = 0;
             ctx->gadmap[ctx->num_gadmap].msi_maxc = 0;
             ctx->gadmap[ctx->num_gadmap].msi_buffer = NULL;
@@ -8323,6 +8324,9 @@ static struct Requester *requester_show_again(struct M68KEmuContext *ctx, ULONG 
         g->Height   = (WORD)m68k_read16(ctx, mg + M68K_GAD_HEIGHT);
         g->Flags    = (UWORD)((g->Flags & ~(GFLG_SELECTED | GFLG_DISABLED)) |
                               (m68k_read16(ctx, mg + M68K_GAD_FLAGS) & (GFLG_SELECTED | GFLG_DISABLED)));
+        for (ULONG i = 0; i < ctx->num_gadmap; i++)
+            if (ctx->gadmap[i].native == g)
+                ctx->gadmap[i].flags = g->Flags;
         if (!g->SpecialInfo || !(ms = m68k_read32(ctx, mg + M68K_GAD_SPECIAL)))
             continue;
         if ((g->GadgetType & GTYP_GTYPEMASK) == GTYP_PROPGADGET)
@@ -8536,6 +8540,32 @@ static IPTR thunk_intuition_ClearDMRequest_t(struct M68KEmuContext *ctx, void *c
     return result;
 }
 
+/* A gadget is one structure for a program and for Intuition. Both change its
+   selected and disabled flags: a program sets GFLG_DISABLED itself and calls
+   RefreshGList(). A flag the program changed since the last time goes to the
+   native copy, the others come from there. */
+static void gadget_flags_sync(struct M68KEmuContext *ctx, ULONG i)
+{
+    const UWORD mask = GFLG_SELECTED | GFLG_DISABLED;
+    struct Gadget *g = (struct Gadget *)ctx->gadmap[i].native;
+    ULONG addr = ctx->gadmap[i].m68k + M68K_GAD_FLAGS;
+    UWORD guest = m68k_read16(ctx, addr), changed = (guest ^ ctx->gadmap[i].flags) & mask;
+
+    /* GadTools has calls for this, its gadgets are not the program's to write */
+    if (changed && !ctx->gadmap[i].gt)
+        g->Flags = (g->Flags & ~changed) | (guest & changed);
+    guest = (guest & ~mask) | (g->Flags & mask);
+    m68k_write16(ctx, addr, guest);
+    ctx->gadmap[i].flags = guest;
+}
+
+static void gadgets_flags_sync(struct M68KEmuContext *ctx)
+{
+    for (ULONG i = 0; i < ctx->num_gadmap; i++)
+        if (!requester_gadget_ended(ctx, (struct Gadget *)ctx->gadmap[i].native))
+            gadget_flags_sync(ctx, i);
+}
+
 /* Copy the state intuition changes (selected flag, prop pots) back */
 static void gadgets_sync_back(struct M68KEmuContext *ctx)
 {
@@ -8546,8 +8576,7 @@ static void gadgets_sync_back(struct M68KEmuContext *ctx)
         ULONG mg = ctx->gadmap[i].m68k;
         if (requester_gadget_ended(ctx, g))
             continue;
-        m68k_write16(ctx, mg + M68K_GAD_FLAGS, (UWORD)((m68k_read16(ctx, mg + M68K_GAD_FLAGS) & ~(GFLG_SELECTED | GFLG_DISABLED)) |
-                                                      (g->Flags & (GFLG_SELECTED | GFLG_DISABLED))));
+        gadget_flags_sync(ctx, i);
         if ((g->GadgetType & GTYP_GTYPEMASK) == GTYP_PROPGADGET && g->SpecialInfo)
         {
             ULONG mp = m68k_read32(ctx, mg + M68K_GAD_SPECIAL);
@@ -8675,6 +8704,7 @@ static IPTR thunk_intuition_RefreshGList_t(struct M68KEmuContext *ctx, void *cpu
     /* -2 on a requester gadget refreshes the requester's list: Intuition
        reads it from the requester, which needs a twin */
     if (!g || !w || (n == -2 && (g->GadgetType & GTYP_REQGADGET) && !r)) return 0;
+    gadgets_flags_sync(ctx);
     RefreshGList(g, w, r, n);
     return 0;
 }
@@ -8684,7 +8714,11 @@ static IPTR thunk_intuition_RefreshGadgets_t(struct M68KEmuContext *ctx, void *c
 {
     struct Gadget *g = gadget_native(ctx, THUNK_A(0));
     struct Window *w = (struct Window *)shadow_lookup(ctx, THUNK_A(1));
-    if (g && w) RefreshGList(g, w, requester_of_call(ctx, THUNK_A(2)), -1);
+    if (g && w)
+    {
+        gadgets_flags_sync(ctx);
+        RefreshGList(g, w, requester_of_call(ctx, THUNK_A(2)), -1);
+    }
     return 0;
 }
 
@@ -8748,14 +8782,14 @@ static IPTR thunk_intuition_OnGadget_t(struct M68KEmuContext *ctx, void *cpu)
 {
     struct Gadget *g = gadget_native(ctx, THUNK_A(0));
     struct Window *w = (struct Window *)shadow_lookup(ctx, THUNK_A(1));
-    if (g) { OnGadget(g, w, requester_of_call(ctx, THUNK_A(2))); gadgets_sync_back(ctx); }
+    if (g) { gadgets_flags_sync(ctx); OnGadget(g, w, requester_of_call(ctx, THUNK_A(2))); gadgets_sync_back(ctx); }
     return 0;
 }
 static IPTR thunk_intuition_OffGadget_t(struct M68KEmuContext *ctx, void *cpu)
 {
     struct Gadget *g = gadget_native(ctx, THUNK_A(0));
     struct Window *w = (struct Window *)shadow_lookup(ctx, THUNK_A(1));
-    if (g) { OffGadget(g, w, requester_of_call(ctx, THUNK_A(2))); gadgets_sync_back(ctx); }
+    if (g) { gadgets_flags_sync(ctx); OffGadget(g, w, requester_of_call(ctx, THUNK_A(2))); gadgets_sync_back(ctx); }
     return 0;
 }
 
@@ -9744,6 +9778,7 @@ static ULONG gt_mirror(struct M68KEmuContext *ctx, struct Gadget *g, ULONG mprev
     ctx->gadmap[idx].m68k = mg;
     ctx->gadmap[idx].native = g;
     ctx->gadmap[idx].gt = (UWORD)kind + 1;
+    ctx->gadmap[idx].flags = g->Flags;
     ctx->gadmap[idx].msi = 0;
     ctx->gadmap[idx].msi_maxc = 0;
     if ((kind == STRING_KIND || kind == INTEGER_KIND) && g->SpecialInfo)

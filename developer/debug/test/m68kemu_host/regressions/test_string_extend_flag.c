@@ -29,6 +29,7 @@ struct M68KEmuContext
         ULONG m68k;
         APTR native;
         UWORD gt;
+        UWORD flags;
         ULONG msi;
         UWORD msi_maxc;
         void *msi_buffer, *msi_undo;
