@@ -74,6 +74,7 @@ struct HJBackend
     void *trans;                /* the code generator's, hjb_trans_bytes() */
     struct HJStats stats;
     struct HJCpu *cpus;
+    struct HJChain chain[HJ_CHAINS];
     uint32_t marks[];           /* see mark_code() */
 };
 
@@ -858,6 +859,17 @@ static void code_free(void *code, size_t bytes)
     m68kjit_plat_code_free(code, bytes);
 }
 
+static void clear_chains(struct HJBackend *b)
+{
+    unsigned i;
+
+    for (i = 0; i < HJ_CHAINS; i++)
+    {
+        b->chain[i].pc = (i ^ 1u) << 1;
+        b->chain[i].epoch = 0;
+    }
+}
+
 /* Zero is reserved for stale stamps. Even on wrap a store may be in
    the middle of a block, so do not recycle any code here. */
 void mj_tr_invalidate(struct M68KEngDomain *dom)
@@ -869,6 +881,7 @@ void mj_tr_invalidate(struct M68KEngDomain *dom)
 
         for (i = 0; i < b->nblocks; i++)
             b->blocks[i].epoch = 0;
+        clear_chains(b);
         dom->epoch = 1;
     }
 }
@@ -930,6 +943,7 @@ static void reset_code(struct HJBackend *b)
     }
     b->code_used = b->glue_bytes;
     memset(b->buckets, 0, sizeof(b->buckets));
+    clear_chains(b);
     b->nblocks = 0;
     b->guest_used = 0;
     b->stats.resets++;
@@ -1128,7 +1142,7 @@ static void mj_write(struct HJCpu *c, uint32_t addr, uint32_t width, uint32_t va
    at addr first, each routed by itself. Stores return the written value so
    the out-of-line stub can compute deferred flags (NZVC, and X for
    arithmetic stores) on yield. */
-static uint32_t slow_access(struct HJState *st, uint32_t addr, uint32_t value, uint32_t kind, uint32_t pc)
+static uint32_t slow_access_kind(struct HJState *st, uint32_t addr, uint32_t value, uint32_t kind, uint32_t pc)
 {
     struct HJCpu *c = st->backend;
     uint32_t hi;
@@ -1159,6 +1173,16 @@ static uint32_t slow_access(struct HJState *st, uint32_t addr, uint32_t value, u
     }
 }
 
+
+/* The next block is looked up in C once translated code may have changed. */
+static uint32_t slow_access(struct HJState *st, uint32_t addr, uint32_t value, uint32_t kind, uint32_t pc)
+{
+    uint32_t result = slow_access_kind(st, addr, value, kind, pc);
+
+    if (st->yield || st->epoch != st->backend->owner->domain->epoch)
+        st->epoch = 0;
+    return result;
+}
 
 static unsigned bucket_of(uint32_t pc) { return (pc >> 1) & (HJ_BUCKETS - 1); }
 
@@ -1300,6 +1324,7 @@ LONG mj_tr_domain_create(struct M68KEngDomain *dom)
     if (!b)
         return M68KENG_ERR_NOMEM;
     b->dom = dom;
+    clear_chains(b);
     b->code_bytes = HJ_CODE_BYTES_START;
     b->max_blocks = HJ_MAX_BLOCKS_START;
     b->guest_cap = HJ_GUEST_BYTES_START;
@@ -1363,7 +1388,8 @@ LONG mj_tr_cpu_create(struct M68KEngCPU *owner)
     st->backend = c;
     st->marks = c->b->marks;
     st->saved = c->b->guest_bytes;
-    st->slice_budget = 1;      /* one block per entry: the run loop counts */
+    st->slice_budget = 1;      /* unless hjb_chains: one block per entry */
+    st->chain = c->b->chain;
     st->sr_high = (M68KENG_SR_AT_CREATE >> 8) & 0x27u;
     memcpy(st->pages, dom->pages, dom->npages);
     for (ULONG p = 0; p < dom->npages; p++)
@@ -4468,10 +4494,12 @@ static int mj_end_slice(const struct M68KEngDomain *dom, struct HJState *st,
     return 1;
 }
 
-/* One run: blocks are entered one at a time (slice budget 1), so the count
-   of retired instructions is exact: a whole block when it ends through the
-   lookup or the budget, the instructions before the exit PC otherwise. No
-   block starts once budget instructions have retired. */
+/* One run. The count of retired instructions is exact: a whole block when
+   it ends through the lookup or the budget, the instructions before the
+   exit PC otherwise. No block starts once budget instructions have retired.
+   A code generator that chains blocks counts the whole ones itself and
+   comes back here for a block it does not find in the chain table; with
+   the others every block returns here (slice budget 1). */
 void mj_tr_run(struct M68KEngCPU *owner, ULONG budget, struct M68KEngExit *x, int deliver)
 {
     struct HJCpu *c = owner->tr;
@@ -4583,6 +4611,16 @@ void mj_tr_run(struct M68KEngCPU *owner, ULONG budget, struct M68KEngExit *x, in
             break;
         }
         b->stats.enters++;
+        if (hjb_chains)
+        {
+            struct HJChain *chain = &b->chain[HJ_CHAIN_OF(pc)];
+
+            chain->pc = pc;
+            chain->epoch = st->epoch = dom->epoch;
+            chain->code = blk->code;
+            chain->block = st->block = blk;
+            st->slice_budget = budget - retired;
+        }
         reason = b->enter(st, blk->code);
         if (reason < HJ_EXIT_COUNT)
             b->stats.exits[reason]++;
@@ -4591,7 +4629,14 @@ void mj_tr_run(struct M68KEngCPU *owner, ULONG budget, struct M68KEngExit *x, in
            PC, even through a decoded A-line or fault there. Discard
            that decode and look up the PC anew. An abort still wins. */
         whole = reason == HJ_EXIT_BUDGET || reason == HJ_EXIT_LOOKUP;
-        retired += whole ? blk->ninsns : count_before(blk, st->pc);
+        if (hjb_chains)
+        {
+            retired = budget - st->slice_budget;
+            if (!whole)
+                retired += count_before(st->block, st->pc);
+        }
+        else
+            retired += whole ? blk->ninsns : count_before(blk, st->pc);
         if (whole || ((st->yield & MJ_YIELD_CODE) && reason != HJ_EXIT_ABORT))
         {
             if (mj_end_slice(dom, st, x, retired, budget))

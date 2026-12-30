@@ -29,6 +29,7 @@
 #endif
 
 const char hjb_engine_name[] = "m68kjit 1.0 (riscv64 translator)";
+const int hjb_chains = 0;
 
 /* ------------------------------------------------------------------
    Host registers

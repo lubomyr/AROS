@@ -154,6 +154,7 @@ memory as 0), and dispatches the few library calls the test programs make.
 | `registers` | reading and writing every register, and the values the status register may hold |
 | `fpu-profile`, `fpu-profile-domain`, `fpu-state`, `fpu-dispatch`, `fpu-exact`, `fpu-bus`, `fpu-control` | profile negotiation and selection, per-CPU state, FPU dispatch and command fetch, exact FMOVE results, bus accesses and control register moves |
 | `program`, `a-line`, `budget`, `block-limits` | 68k programs with known results (a checksum, a sort); the exits at A-line opcodes; slices and their instruction counts |
+| `chained-blocks` | blocks that go on to each other: the same count and result for every budget, and hot blocks changed by a store or during a host access |
 | `sentinels-and-fetch`, `faults`, `exceptions-and-unsupported` | a PC outside memory, an odd PC, and the instructions the engine reports without executing them |
 | `memory-routing`, `custom-page`, `endian`, `map-change-fetch` | which accesses go to the host and which do not, at every width and alignment, and a changed map |
 | `mmio-write-yield` | MMIO write yields, C-host IRQ patch/resume (no 68k handler), CCR, EA, FPU |

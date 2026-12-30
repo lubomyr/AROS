@@ -65,6 +65,19 @@ The code generators replace `m68kjit_backend.c` through
 The checks are in `developer/debug/test/m68kjit_host` (on a host) and
 `developer/debug/test/m68kjit` (a native probe).
 
+## From block to block
+
+The run loop finds or translates a block and enters it. The AArch64 code
+generator then goes on by itself (`hjb_chains`): the end of a block takes
+its instructions off the slice's budget and jumps to the next block when
+the domain's chain table has it, so the 68k registers stay in the
+processor's. The table has 4096 entries by guest PC, which the run loop
+fills. An entry counts only in the generation it was filled in, so the
+guest bytes of a block are compared once per generation as before. A host
+access or a store to translated code that may have changed a block sends
+the end of the block to the run loop. No code is patched. With the other
+code generators every block returns to the run loop.
+
 ## What it covers
 
 The base profile is for one processor, in supervisor mode with the interrupt
@@ -202,9 +215,10 @@ check and is a little slower.
 
 ## Memory
 
-A domain (one for each program) starts with about 1.5 MiB: 1 MiB of code
+A domain (one for each program) starts with about 1.6 MiB: 1 MiB of code
 memory, a table for 2048 blocks (112 KiB), 256 KiB for the guest bytes of
-the translated blocks, and about 105 KiB of fixed buffers. When the code
+the translated blocks, 128 KiB for the chain table, and about 105 KiB of
+fixed buffers. When the code
 memory, the block table or the guest bytes are full, all three double and
 the translations made so far are dropped (a code reset). They double four
 times at most, to 16 MiB of code, 32768 blocks and 4 MiB of guest bytes:
@@ -222,7 +236,7 @@ when the domain is destroyed. Only the doubling allocates and frees inside
 from an interrupt.
 
 A domain also uses five bytes per 4 KiB page of program memory.
-A CPU takes about 440 bytes and one byte for each 4 KiB page of program
+A CPU takes about 470 bytes and one byte for each 4 KiB page of program
 memory.
 
 ## Checks

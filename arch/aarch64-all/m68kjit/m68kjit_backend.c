@@ -24,6 +24,7 @@
 #endif
 
 const char hjb_engine_name[] = "m68kjit 1.0 (AArch64 translator)";
+const int hjb_chains = 1;
 
 /* ------------------------------------------------------------------
    A64 encodings. Register 31 is SP or ZR as each form defines it.
@@ -380,6 +381,7 @@ struct HJTrans
     struct HJEmit e;
     uintptr_t g_exit, g_lookup, g_budget, g_slow[SLOW_KINDS];
     uint32_t start;
+    unsigned ninsns;
     const struct HJInsn *in;
     struct HJStub stub[HJ_MAX_STUBS];
     unsigned nstub;
@@ -393,22 +395,58 @@ static void emit_glue_jump(struct HJTrans *t, uintptr_t glue)
     put(&t->e, a64_b(words_to(&t->e, glue)));
 }
 
+/* The end of the block, w16 = the next guest PC: take its instructions off
+   the budget, and leave when none are left. */
+static void emit_retire(struct HJTrans *t)
+{
+    struct HJEmit *e = &t->e;
+
+    put(e, a64_addsub_imm(0, 1, 1, R_BUDGET, R_BUDGET, t->ninsns, 0));
+    put(e, a64_bcond(A64_HI, 2));
+    emit_glue_jump(t, t->g_budget);
+}
+
+/* Go on at w16 through the chain table, or to the run loop when it has no
+   entry of this epoch. Each block has its own copy, so that the processor
+   predicts each jump by itself. */
+static void emit_chain(struct HJTrans *t)
+{
+    struct HJEmit *e = &t->e;
+
+    emit_retire(t);
+    put(e, a64_ldst_uimm(3, 1, R_F2, R_STATE, ST_CHAIN));
+    put(e, a64_ubfx(R_VAL, R_ADDR, 1, HJ_CHAIN_SHIFT));
+    put(e, a64_addsub_reg(1, 0, 0, R_F2, R_F2, R_VAL, 0, 5));
+    put(e, a64_ldst_uimm(2, 1, R_RES, R_STATE, ST_EPOCH));
+    put(e, a64_ldstp(0, 1, 2, R_SCR, R_F1, R_F2, 0));
+    put(e, a64_logic_reg(0, 2, 0, R_SCR, R_SCR, R_ADDR, 0, 0));
+    put(e, a64_logic_reg(0, 2, 0, R_F1, R_F1, R_RES, 0, 0));
+    put(e, a64_logic_reg(0, 1, 0, R_SCR, R_SCR, R_F1, 0, 0));
+    put(e, a64_cbz(0, 0, R_SCR, 2));
+    emit_glue_jump(t, t->g_lookup);
+    put(e, a64_ldstp(1, 1, 2, R_VAL, R_SCR, R_F2, 8));
+    put(e, a64_ldst_uimm(3, 0, R_SCR, R_STATE, ST_BLOCK));
+    put(e, a64_br(R_VAL));
+}
+
 /* Continue at a known guest address: a back edge to this block stays in
-   it while the budget lasts, anything else goes through the lookup. */
+   it while the budget lasts and no code changed, anything else goes
+   through the chain table. */
 static void emit_exit_to(struct HJTrans *t, uint32_t target)
 {
     struct HJEmit *e = &t->e;
 
     if (target == t->start)
     {
-        put(e, a64_addsub_imm(0, 1, 1, R_BUDGET, R_BUDGET, 1, 0));
-        put(e, a64_bcond(A64_NE, -(int32_t)e->n));
         emit_mov32(e, R_ADDR, target);
-        emit_glue_jump(t, t->g_budget);
+        emit_retire(t);
+        put(e, a64_ldst_uimm(2, 1, R_VAL, R_STATE, ST_EPOCH));
+        put(e, a64_cbz(0, 1, R_VAL, -(int32_t)e->n));
+        emit_glue_jump(t, t->g_lookup);
         return;
     }
     emit_mov32(e, R_ADDR, target);
-    emit_glue_jump(t, t->g_lookup);
+    emit_chain(t);
 }
 
 static void emit_exit_reason(struct HJTrans *t, uint32_t pc, int reason)
@@ -2230,13 +2268,13 @@ static void emit_insn(struct HJTrans *t, const struct HJInsn *in)
         if (in->kind == K_JSR)
             emit_push(t, in->next);
         put(e, a64_mov(R_ADDR, R_RES));
-        emit_glue_jump(t, t->g_lookup);
+        emit_chain(t);
         break;
     case K_RTS:
         emit_access(t, SLOW_R32, REG_A(7));
         put(e, a64_addsub_imm(0, 0, 0, REG_A(7), REG_A(7), 4, 0));
         put(e, a64_mov(R_ADDR, R_VAL));
-        emit_glue_jump(t, t->g_lookup);
+        emit_chain(t);
         break;
     case K_RTR:
         emit_access(t, SLOW_R16, REG_A(7));
@@ -2245,13 +2283,13 @@ static void emit_insn(struct HJTrans *t, const struct HJInsn *in)
         emit_access(t, SLOW_R32, REG_A(7));
         put(e, a64_addsub_imm(0, 0, 0, REG_A(7), REG_A(7), 4, 0));
         put(e, a64_mov(R_ADDR, R_VAL));
-        emit_glue_jump(t, t->g_lookup);
+        emit_chain(t);
         break;
     case K_RTD:
         emit_access(t, SLOW_R32, REG_A(7));
         emit_add_const(e, REG_A(7), REG_A(7), 4 + in->src.disp);
         put(e, a64_mov(R_ADDR, R_VAL));
-        emit_glue_jump(t, t->g_lookup);
+        emit_chain(t);
         break;
     case K_LINEA:
         emit_exit_reason(t, in->pc, HJ_EXIT_LINEA);
@@ -2299,6 +2337,7 @@ static void emit_glue(struct HJGlue *g, struct HJEmit *e)
     put(e, a64_ldst_uimm(2, 0, R_ADDR, R_STATE, ST_PC));
     glue_regs(e, 0);
     put(e, a64_ldst_uimm(2, 0, R_FLAGS, R_STATE, ST_FLAGS));
+    put(e, a64_ldst_uimm(2, 0, R_BUDGET, R_STATE, ST_BUDGET));
     put(e, a64_mov(0, R_VAL));
     for (i = 0; i < 5; i++)
         put(e, a64_ldstp(1, 1, 2, 19 + 2 * i, 20 + 2 * i, SP, 16 + 16 * (int)i));
@@ -2309,14 +2348,10 @@ static void emit_glue(struct HJGlue *g, struct HJEmit *e)
     emit_mov32(e, R_VAL, HJ_EXIT_BUDGET);
     put(e, a64_b(words_to(e, g->exit)));
 
-    /* lookup: w16 = guest PC. The block ended at an address it does not
-       continue at by itself: back to the run loop, which finds or
-       translates the block there. With a slice budget of 1
-       (mj_tr_cpu_create) every block ends its slice here or at its back
-       edge, so the run loop sees each block and counts its instructions. */
+    /* lookup: w16 = guest PC, which the chain table does not have in this
+       epoch: back to the run loop, which finds or translates the block
+       there. The block that ended has taken off its instructions. */
     g->lookup = e->origin + 4u * e->n;
-    put(e, a64_addsub_imm(0, 1, 1, R_BUDGET, R_BUDGET, 1, 0));
-    put(e, a64_bcond(A64_EQ, words_to(e, g->budget)));
     emit_mov32(e, R_VAL, HJ_EXIT_LOOKUP);
     put(e, a64_b(words_to(e, g->exit)));
 
@@ -2400,6 +2435,7 @@ size_t hjb_block(void *trans, const struct HJGlue *g, const struct HJInsn *in, u
     memcpy(t->g_slow, g->slow, sizeof(t->g_slow));
     t->library_mode = 1;
     t->start = start;
+    t->ninsns = n;
     t->nstub = 0;
     for (i = 0; i < n; i++)
     {

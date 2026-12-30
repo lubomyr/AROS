@@ -12,6 +12,7 @@
 #include "m68kjit_backend.h"
 
 const char hjb_engine_name[] = "m68kjit 1.0 (no translator for this processor)";
+const int hjb_chains = 0;
 
 int hjb_runs(void)
 {

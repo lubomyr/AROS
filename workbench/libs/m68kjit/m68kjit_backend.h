@@ -55,7 +55,11 @@ struct HJState
     uint32_t yield;             /* 124: stop at the next instruction boundary */
     const uint32_t *marks;      /* 128: signed bitmap offsets, see mark_code() */
     const UBYTE *saved;         /* 136: base of those offsets */
-    UBYTE pages[];              /* 144: M68KJIT_PAGE_* of each 4 KiB guest page */
+    struct HJChain *chain;      /* 144: HJ_CHAINS entries, see below */
+    struct HJBlock *block;      /* 152: the block that runs, kept by the code generator */
+    uint32_t epoch;             /* 160: the domain's, or 0 once it changed: look up in C */
+    uint32_t unused;
+    UBYTE pages[];              /* 168: M68KJIT_PAGE_* of each 4 KiB guest page */
 };
 
 #define ST_PC     64
@@ -70,7 +74,10 @@ struct HJState
 #define ST_YIELD 124
 #define ST_MARKS 128
 #define ST_SAVED 136
-#define ST_PAGES 144
+#define ST_CHAIN 144
+#define ST_BLOCK 152
+#define ST_EPOCH 160
+#define ST_PAGES 168
 
 #if UINTPTR_MAX == 0xFFFFFFFFFFFFFFFFu
 _Static_assert(offsetof(struct HJState, pc) == ST_PC, "state layout");
@@ -85,7 +92,33 @@ _Static_assert(offsetof(struct HJState, work) == ST_WORK, "state layout");
 _Static_assert(offsetof(struct HJState, yield) == ST_YIELD, "state layout");
 _Static_assert(offsetof(struct HJState, marks) == ST_MARKS, "state layout");
 _Static_assert(offsetof(struct HJState, saved) == ST_SAVED, "state layout");
+_Static_assert(offsetof(struct HJState, chain) == ST_CHAIN, "state layout");
+_Static_assert(offsetof(struct HJState, block) == ST_BLOCK, "state layout");
+_Static_assert(offsetof(struct HJState, epoch) == ST_EPOCH, "state layout");
 _Static_assert(offsetof(struct HJState, pages) == ST_PAGES, "state layout");
+#endif
+
+/* Where translated code finds the next block without returning to C: one
+   entry per hash of a guest PC. An entry counts only while its epoch is
+   the state's, so one that was checked in an earlier epoch goes back to
+   the run loop, which compares its guest bytes again. An empty entry holds
+   a PC of another hash and thus never matches. */
+struct HJChain
+{
+    uint32_t pc, epoch;         /*  0 */
+    const uint8_t *code;        /*  8 */
+    struct HJBlock *block;      /* 16 */
+    void *unused;
+};
+
+#define HJ_CHAIN_SHIFT 12
+#define HJ_CHAINS (1u << HJ_CHAIN_SHIFT)
+#define HJ_CHAIN_OF(pc) (((pc) >> 1) & (HJ_CHAINS - 1))
+
+#if UINTPTR_MAX == 0xFFFFFFFFFFFFFFFFu
+_Static_assert(sizeof(struct HJChain) == 32 && offsetof(struct HJChain, epoch) == 4 &&
+               offsetof(struct HJChain, code) == 8 && offsetof(struct HJChain, block) == 16,
+               "chain layout");
 #endif
 
 /* 68k CCR (C bit 0, V bit 1) to and from the flags (V bit 0, C bit 1). */
@@ -332,6 +365,12 @@ int hjb_runs(void);
 /* The engine's name and version, as struct M68KEngOps gives it, such as
    "m68kjit 1.0 (AArch64 translator)". */
 extern const char hjb_engine_name[];
+/* 1 when a block goes on to the next one by itself, through the chain
+   table. Then slice_budget is the instructions the slice may still retire:
+   each block takes its own off at its end, starts no other once none are
+   left, and leaves the rest there on exit. 0: every block returns to the
+   run loop, and slice_budget stays 1. */
+extern const int hjb_chains;
 /* The bytes of its state for translating one block, which the core
    allocates (zeroed) once per domain and hands back to hjb_block(). */
 size_t hjb_trans_bytes(void);

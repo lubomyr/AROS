@@ -2970,6 +2970,66 @@ static void t_custom_page(void)
 
 /* ---- 9. budget ---------------------------------------------------------------------------- */
 
+/* Blocks that go on to each other without the run loop, by a call, a return
+   and a branch: every budget gives the same count and result, and a hot
+   block that a store or a host access changes is translated again. */
+static ULONG chained_reads;
+
+static ULONG chained_read(APTR domain, APTR cpu, ULONG addr, ULONG width, ULONG pc, ULONG *value)
+{
+    struct Host *h = domain;
+
+    if (++chained_reads == 3)
+        h->mem[L_ENTRY + 0x40] = 0x54;      /* ADDQ.L #2,D1 */
+    return host_read(domain, cpu, addr, width, pc, value);
+}
+
+static void t_chained(void)
+{
+    /* each pass: BSR.W sub; <the change>; SUBQ.L #1,D0; BNE.S start */
+    static const UWORD store[] = { 0x6100, 0x003E, 0x33C2, 0, L_ENTRY + 0x40, 0xC543, 0x5380, 0x66F0 };
+    static const UWORD host[] = { 0x6100, 0x003E, 0x4A39, 0x00BF, 0xE001, 0x5380, 0x66F2 };
+    static const UWORD sub[] = { 0x5281, 0x4E75 };          /* ADDQ.L #1,D1; RTS */
+    unsigned kind;
+    ULONG budget;
+
+    for (kind = 0; kind < 3; kind++)
+        for (budget = 1; budget <= 70; budget++)
+        {
+            const ULONG passes = kind == 2 ? 200 : 6, insns = kind == 1 ? 6 : 7;
+            struct M m;
+            struct M68KEngExit x;
+            ULONG total = 0, runs = 0;
+
+            CHECK(m_open(&m, 16 * MIB, 0, 1));
+            m.h.services.read = kind == 1 ? chained_read : host_read;
+            chained_reads = 0;
+            m.pc = L_ENTRY + 0x40;
+            words(&m, sub, 2);
+            m.pc = L_ENTRY;
+            words(&m, kind == 1 ? host : store, kind == 1 ? 7 : 8);
+            w(&m, 0xA000);
+            set(m.c, R_A(7), L_STACK);
+            set(m.c, R_D(0), passes);
+            set(m.c, R_D(1), 0);
+            set(m.c, R_D(2), kind == 2 ? 0x5281 : 0x5481);  /* stored, then EXG D2,D3 */
+            set(m.c, R_D(3), 0x5281);
+            set(m.c, M68KENG_REG_PC, L_ENTRY);
+            do
+            {
+                memset(&x, 0, sizeof(x));
+                x.size_of = sizeof(x);
+                CHECK(ops->run(m.c, budget, &x) == M68KENG_OK);
+                CHECK(x.retired <= budget + ops->max_block_insns - 1);
+                total += x.retired;
+            } while (x.reason == M68KENG_STOP_BUDGET && ++runs < 4000);
+            CHECK(x.reason == M68KENG_STOP_ALINE && total == passes * insns);
+            CHECK(reg(m.c, R_D(0)) == 0 && reg(m.c, R_D(1)) == (kind == 2 ? 200 : 9));
+            CHECK(reg(m.c, R_A(7)) == L_STACK);
+            m_close(&m);
+        }
+}
+
 static void t_budget(void)
 {
     static const UWORD block4[] = { 0x7001, 0x5281, 0x5282, 0x60F8 };   /* MOVEQ; ADDQ.L D1; ADDQ.L D2; BRA.S start */
@@ -4980,6 +5040,7 @@ int main(int argc, char **argv)
     group("endian", t_endian);                       /* 8, legacy */
     group("custom-page", t_custom_page);             /* 8, legacy */
     group("budget", t_budget);                       /* 9 */
+    group("chained-blocks", t_chained);
     group("block-limits", t_block_limits);           /* 9, legacy */
     group("output-buffers-and-counters", t_outputs); /* 10 */
     group("invalidation", t_invalidation);           /* 11 */
