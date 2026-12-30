@@ -18,6 +18,7 @@
 #include <exec/interrupts.h>
 #include <devices/timer.h>
 #include <devices/audio.h>
+#include <devices/conunit.h>
 #include <devices/input.h>
 #include <devices/inputevent.h>
 #include <proto/exec.h>
@@ -1233,6 +1234,10 @@ IPTR m68k_OpenDevice(struct M68KEmuContext *ctx, void *cpu)
     slot->samples = NULL;
     slot->samples_size = 0;
     io_in(ctx, slot);
+    /* The console units take their window in io_Data. An address that is not
+       a window of the program gives none, and the open fails. */
+    if (kind == DEV_CONSOLE && (LONG)M68KEmu_GetD(cpu, 0) != CONU_LIBRARY)
+        ((struct IOStdReq *)io)->io_Data = shadow_lookup(ctx, m68k_read32(ctx, mio + IO_DATA));
 
     if (own)
         io_port_task(port, FindTask(NULL));

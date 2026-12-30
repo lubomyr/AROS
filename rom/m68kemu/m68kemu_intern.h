@@ -464,7 +464,8 @@ struct M68KEmuContext
        for the program, until UnLoadSeg() gives one back or a process that
        frees its seglist takes it. Only these are freed as the program's,
        and each by its record. */
-    #define M68KEMU_MAX_GUEST_SEGS 64
+    /* xfdmaster.library alone keeps some 200 modules loaded */
+    #define M68KEMU_MAX_GUEST_SEGS 1024
     struct M68KGuestSeg guest_segs[M68KEMU_MAX_GUEST_SEGS];
     UWORD   num_guest_segs;
     BOOL    seglist_said;   /* the RunCommand() line for a seglist that is not native, said once */
