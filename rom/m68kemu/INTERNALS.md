@@ -321,7 +321,7 @@ containing `auto` alongside `m68kjit.library`. Setting `M68KEMU_CPU` to
   interrupt level is asserted or raised and not yet taken, SR is supervisor
   without trace and master bit, the PC is even, at or above 0x1000 and inside
   memory, and the task holds the program lock. D0-D7, A0-A7, SR and PC go to the
-  engine, it runs with a budget of 1024 instructions, and they come back. The PC
+  engine, it runs with a budget of 4096 instructions, and they come back. The PC
   comes back through `read16()`, so a return to a sentinel ends the loop as
   without the engine.
 - **What the engine does not execute is the interpreter's**: an A-line opcode

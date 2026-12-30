@@ -27,7 +27,7 @@ struct M68KEngineCPURef
 #define NEST_SENTINEL 0xFFDEAE00u /* return address of a call from native code, outside memory */
 #define SV_TRAMP_ADDR 0x000108u   /* supervisor trampoline: skip frame + JMP (A5) */
 
-#define ENG_SLICE     1024        /* instructions an engine run may retire before the loop looks around */
+#define ENG_SLICE     4096        /* instructions an engine run may retire before the loop looks around */
 #define ENG_LOW       0x1000u     /* below: vectors and the host's stubs, the interpreter's */
 
 /* generated calls whose result points into a buffer or string the program
