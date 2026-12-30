@@ -615,6 +615,17 @@ void m68k_screen_extras(struct M68KEmuContext *ctx, ULONG ms, struct Screen *scr
         shadow_register(ctx, ms + M68K_SCR_VIEWPORT, &scr->ViewPort, 6);
     if (!shadow_lookup(ctx, ms + M68K_SCR_RASTPORT))
         shadow_register(ctx, ms + M68K_SCR_RASTPORT, &scr->RastPort, 3);
+    /* DOpus 5 lays its requests out with the font of the screen's RastPort */
+    if (scr->RastPort.Font && !m68k_read32(ctx, ms + M68K_SCR_RASTPORT + 52))
+    {
+        ULONG mrp = ms + M68K_SCR_RASTPORT;
+
+        m68k_write32(ctx, mrp + 52, shadow_create_by_name(ctx, "TextFont", scr->RastPort.Font));
+        m68k_write16(ctx, mrp + 58, scr->RastPort.TxHeight);
+        m68k_write16(ctx, mrp + 60, scr->RastPort.TxWidth);
+        m68k_write16(ctx, mrp + 62, scr->RastPort.TxBaseline);
+        m68k_write16(ctx, mrp + 64, scr->RastPort.TxSpacing);
+    }
     screen_layerinfo_register(ctx, ms, scr);
 
     /* sc_BitMap of a screen the program did not open: an AGA-like 8 plane

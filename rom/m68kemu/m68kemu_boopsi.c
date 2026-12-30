@@ -79,8 +79,10 @@ APTR m68k_image_object(struct M68KEmuContext *ctx, ULONG mi);
 #define O_BODY        64        /* Gadget mirror and room for a subclass peek */
 #define CL_SIZE       52        /* struct IClass */
 #define CL_ENTRY      8         /* cl_Dispatcher.h_Entry */
+#define CL_SUPER      24
 #define CL_ID         28
 #define NODE_SIZE     16        /* struct Node, padded */
+#define G_GADGETTEXT  26
 #define G_GADGETID    38
 
 /* kinds of class library: which functions it has after GetClass */
@@ -226,6 +228,8 @@ static ULONG m68k_class_of(struct M68KEmuContext *ctx, Class *cl)
     }
     for (i = 0; i < M68KEMU_MAX_BCLASSES; i++)
         if (!ctx->bclasses[i]) { ctx->bclasses[i] = mc; break; }
+    /* DOpus 5 tells its gadgets by the cl_ID of the superclass */
+    m68k_write32(ctx, mc + CL_SUPER, m68k_class_of(ctx, cl->cl_Super));
     return mc;
 }
 
@@ -303,7 +307,17 @@ static void image_in(struct M68KEmuContext *ctx, ULONG mo, struct Image *im)
     im->PlaneOnOff = ctx->mem[mo + 15];
 }
 
+static BOOL is_gadget_class(Class *cl)
+{
+    for (; cl; cl = cl->cl_Super)
+        if (cl->cl_ID && !strcmp((const char *)cl->cl_ID, GADGETCLASS))
+            return TRUE;
+    return FALSE;
+}
+
 /* a new object as its native superclass left it, for the 68k class to see */
+static void sync_gadget(struct M68KEmuContext *ctx, ULONG mo, Object *o);
+
 static ULONG new_object_out(struct M68KEmuContext *ctx, Object *o)
 {
     ULONG mo = m68k_object_of(ctx, o);
@@ -313,6 +327,8 @@ static ULONG new_object_out(struct M68KEmuContext *ctx, Object *o)
         image_out(ctx, mo, (struct Image *)o);
         image_data_out(ctx, mo, (struct Image *)o);
     }
+    else if (mo && is_gadget_class(OCLASS(o)))
+        sync_gadget(ctx, mo, o);
     return mo;
 }
 
@@ -341,6 +357,14 @@ static void sync_gadget(struct M68KEmuContext *ctx, ULONG mo, Object *o)
     m68k_write16(ctx, mo + 10, (UWORD)g->Height);
     m68k_write16(ctx, mo + 12, g->Flags);
     m68k_write16(ctx, mo + G_GADGETID, g->GadgetID);
+    /* the program's own text (GA_Text, GA_IntuiText), which its class draws */
+    if (is_gadget_class(OCLASS(o)))
+    {
+        UBYTE *text = (UBYTE *)g->GadgetText;
+
+        if (text >= ctx->mem && text < ctx->mem + ctx->mem_size)
+            m68k_write32(ctx, mo + G_GADGETTEXT, host_to_m68k(ctx, text));
+    }
 }
 
 /* RDT1: what a datatype object's attributes were shown as goes with it:
@@ -3031,6 +3055,33 @@ static BOOL method_out(struct M68KEmuContext *ctx, ULONG m, Msg msg, struct Meth
     }
 }
 
+/* A button of the program's own class, pressed: Intuition asks its class in
+   the input task, where the program's code cannot run, and gadgetclass alone
+   would end the press at once. So it answers as a button does: active until
+   the mouse button goes up, chosen if that is over the gadget. Classes whose
+   answer says more than that (a list, a check box) are left alone. */
+static BOOL button_input(struct M68KClassRec *rec, Object *o, Msg msg, IPTR *result)
+{
+    struct gpInput *input = (struct gpInput *)msg;
+    struct Gadget *g = (struct Gadget *)o;
+    struct InputEvent *ie;
+
+    if ((msg->MethodID != GM_GOACTIVE && msg->MethodID != GM_HANDLEINPUT) ||
+        !rec->id || !strstr(rec->id, "button") || !rec->native->cl_Super->cl_ID ||
+        strcmp((const char *)rec->native->cl_Super->cl_ID, GADGETCLASS) ||
+        !(g->Activation & GACT_RELVERIFY))
+        return FALSE;
+    *result = GMR_NOREUSE;
+    if (!(ie = input->gpi_IEvent))
+        return TRUE;
+    if (msg->MethodID == GM_GOACTIVE || ie->ie_Class != IECLASS_RAWMOUSE || ie->ie_Code != SELECTUP)
+        *result = GMR_MEACTIVE;
+    else if (input->gpi_Mouse.X >= 0 && input->gpi_Mouse.X < g->Width &&
+             input->gpi_Mouse.Y >= 0 && input->gpi_Mouse.Y < g->Height)
+        *result = GMR_NOREUSE | GMR_VERIFY;
+    return TRUE;
+}
+
 AROS_UFH3(static IPTR, m68k_class_hook,
     AROS_UFHA(struct Hook *, h, A0),
     AROS_UFHA(Object *, o, A2),
@@ -3044,7 +3095,10 @@ AROS_UFH3(static IPTR, m68k_class_hook,
     ULONG entry = m68k_read32(ctx, rec->m68k + CL_ENTRY), mmsg, mobj, mtags = 0, mstore = 0, r;
     ULONG regs[15] = { 0 };
     struct MethodShadows shadows = { 0 };
+    IPTR input;
 
+    if (!ts && button_input(rec, o, msg, &input))
+        return input;
     /* only the program's own tasks run its code; from elsewhere (an input
        handler rendering a gadget) the superclass does the work */
     if (!ts || !entry || ts->msgdepth >= 16 ||

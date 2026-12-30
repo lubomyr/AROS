@@ -21,6 +21,8 @@ struct Layer { int x; };
 #define M68K_SIZEOF_RASTPORT 100
 #define M68K_SIZEOF_LAYER_SHADOW 160
 #define M68K_SIZEOF_CLIPRECT 40
+#define M68K_LAYER_DAMAGELIST 156
+#define M68K_SIZEOF_REGION 12
 #define M68K_WIN_RPORT 50
 #define M68K_WIN_WLAYER 124
 
@@ -29,12 +31,13 @@ struct M68KEmuContext
     struct { ULONG m68k_addr; void *native_ptr; UWORD type; } shadow_map[16];
     UWORD num_shadows;
     struct { ULONG mrp; } rp_seen[M68KEMU_RP_SEEN_MAX];
-    ULONG win_rp, win_layer, freed[8], freed_size[8];
+    ULONG win_rp, win_layer, damage, freed[8], freed_size[8];
     int frees;
 };
 
 static ULONG m68k_read32(struct M68KEmuContext *ctx, ULONG a)
 {
+    if (a == 0x3000 + M68K_LAYER_DAMAGELIST) return ctx->damage;
     return a == 0x1000 + M68K_WIN_RPORT ? ctx->win_rp : a == 0x1000 + M68K_WIN_WLAYER ? ctx->win_layer : 0;
 }
 
@@ -50,6 +53,16 @@ static void *shadow_lookup(struct M68KEmuContext *ctx, ULONG a)
         if (ctx->shadow_map[i].m68k_addr == a)
             return ctx->shadow_map[i].native_ptr;
     return NULL;
+}
+
+static void shadow_remove(struct M68KEmuContext *ctx, ULONG a)
+{
+    for (UWORD i = 0; i < ctx->num_shadows; i++)
+        if (ctx->shadow_map[i].m68k_addr == a)
+        {
+            ctx->shadow_map[i] = ctx->shadow_map[--ctx->num_shadows];
+            return;
+        }
 }
 
 #include "window_views.inc"
@@ -74,6 +87,7 @@ int main(void)
     static struct M68KEmuContext ctx;
     struct RastPort rp, other_rp;
     struct Layer layer, other_layer;
+    int region;
 
     for (int by_view = 0; by_view < 2; by_view++)
     {
@@ -83,6 +97,8 @@ int main(void)
         add(&ctx, 0x4000, &other_rp, 3);
         add(&ctx, 0x5000, &other_layer, M68K_SHADOW_LAYER);
         add(&ctx, 0x6000, &rp, 14);            /* another kind at the same address */
+        add(&ctx, 0x7000, &region, 10);        /* the layer's damage list */
+        ctx.damage = 0x7000;
         ctx.rp_seen[1].mrp = 0x2000;
         ctx.rp_seen[2].mrp = 0x4000;
         ctx.win_rp = 0x2000;
@@ -92,11 +108,12 @@ int main(void)
         expect("entries left", ctx.num_shadows, 3);
         expect("RastPort view", shadow_lookup(&ctx, 0x2000) != NULL, 0);
         expect("Layer view", shadow_lookup(&ctx, 0x3000) != NULL, 0);
+        expect("damage list view", shadow_lookup(&ctx, 0x7000) != NULL, 0);
         expect("other RastPort", shadow_lookup(&ctx, 0x4000) == &other_rp, 1);
         expect("other Layer", shadow_lookup(&ctx, 0x5000) == &other_layer, 1);
         expect("other kind", shadow_lookup(&ctx, 0x6000) == &rp, 1);
-        expect("blocks freed", ctx.frees, 2);
-        expect("both sizes", ctx.freed_size[0] + ctx.freed_size[1], 300);
+        expect("blocks freed", ctx.frees, 3);
+        expect("their sizes", ctx.freed_size[0] + ctx.freed_size[1] + ctx.freed_size[2], 312);
         expect("remembered state", ctx.rp_seen[1].mrp, 0);
         expect("state of the other", ctx.rp_seen[2].mrp, 0x4000);
     }

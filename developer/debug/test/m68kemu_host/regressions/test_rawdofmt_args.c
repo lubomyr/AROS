@@ -49,6 +49,7 @@ static void check(const char *fmt, const UBYTE *stream, ULONG size, const char *
 int main(void)
 {
     static const UBYTE high[] = { 0xd7, 0xbb, 0x7a, 0x9f }, minus[] = { 0xff, 0xff, 0xff, 0xfe };
+    static const UBYTE bstr[] = { 0, 0, 0, 0x80, 0, 0, 0, 7 }, none[4] = { 0 };
     static const UBYTE both[] = { 0xff, 0xfe, 0x80, 0x00, 0x00, 0x01, 0xff, 0xfd };
 
     check("%08lx", high, 4, "d7bb7a9f");
@@ -58,6 +59,12 @@ int main(void)
     check("%u", minus, 2, "65535");
     check("%d", minus, 2, "-1");
     check("%d %lx %d", both, 8, "-2 80000001 -3");
+    /* a BSTR: an address in longwords, of a length byte and unterminated text */
+    memcpy(mem + 0x200, "\3RAMxyz", 7);
+    check("%b:", bstr, 4, "RAM:");
+    check("%lb %ld", bstr, 8, "RAM 7");
+    check("<%-5b>", bstr, 4, "<RAM  >");
+    check("<%b>", none, 4, "<>");
     printf("RawDoFmt arguments: %d checks, %d failed\n", checks, failed);
     return failed != 0;
 }

@@ -839,6 +839,11 @@ static IPTR *translate_fmt_args(struct M68KEmuContext *ctx, const char *fmt, ULO
             ULONG p = ((ULONG)src[0]<<24)|((ULONG)src[1]<<16)|((ULONG)src[2]<<8)|src[3];
             src += 4;
             native[ai++] = (IPTR)m68k_to_host(ctx, p);
+        } else if (*f == 'b') {
+            /* a BSTR: the longword address of a length byte and the text */
+            ULONG p = ((ULONG)src[0]<<24)|((ULONG)src[1]<<16)|((ULONG)src[2]<<8)|src[3];
+            src += 4;
+            native[ai++] = (IPTR)m68k_to_host(ctx, p << 2);
         } else if (*f == 'd' || *f == 'u' || *f == 'x' || *f == 'c' || *f == 'D' || *f == 'U' || *f == 'X') {
             /* only the decimal ones have a sign: a long is wider here than there */
             BOOL has_sign = *f == 'd' || *f == 'D';
@@ -878,6 +883,9 @@ static IPTR *translate_fmt_args(struct M68KEmuContext *ctx, const char *fmt, ULO
  *
  * Returns the stream, and its size through out_size for FreeMem().
  */
+/* the longest BSTR with its length or NUL, aligned */
+#define FMT_BSTR_SIZE 264
+
 APTR m68k_to_native_fmt_stream(struct M68KEmuContext *ctx, const char *fmt, ULONG m68k_args, ULONG *out_size)
 {
     *out_size = 0;
@@ -891,14 +899,18 @@ APTR m68k_to_native_fmt_stream(struct M68KEmuContext *ctx, const char *fmt, ULON
     if (!nargs)
         return NULL;
 
-    /* A pointer is the widest slot any one argument can take */
-    ULONG size = nargs * sizeof(APTR);
+    /* A pointer is the widest slot any one argument can take; the native
+       copies of BSTR arguments follow the slots */
+    int nbstr = 0;
+    for (const char *f = fmt; *f; f++)
+        if (*f == 'b') nbstr++;
+    ULONG size = nargs * sizeof(APTR) + nbstr * FMT_BSTR_SIZE;
     UBYTE *stream = (UBYTE *)AllocMem(size, MEMF_CLEAR);
     if (!stream)
         return NULL;
 
     UBYTE *src = (UBYTE *)m68k_to_host(ctx, m68k_args);
-    UBYTE *dst = stream;
+    UBYTE *dst = stream, *bstr = stream + nargs * sizeof(APTR);
     int ai = 0;
 
     for (const char *f = fmt; *f && ai < nargs; f++) {
@@ -913,7 +925,16 @@ APTR m68k_to_native_fmt_stream(struct M68KEmuContext *ctx, const char *fmt, ULON
             /* m68k passes a 32bit address - hand over the host one */
             ULONG p = ((ULONG)src[0]<<24)|((ULONG)src[1]<<16)|((ULONG)src[2]<<8)|src[3];
             src += 4;
-            APTR hostptr = (*f == 's') ? m68k_to_host(ctx, p) : (APTR)(IPTR)p;
+            APTR hostptr = m68k_to_host(ctx, *f == 's' ? p : p << 2);
+            if (*f == 'b' && hostptr) {
+                const UBYTE *b = (const UBYTE *)hostptr;
+                BSTR n = MKBADDR(bstr);
+                for (int i = 0; i < b[0]; i++)
+                    AROS_BSTR_putchar(n, i, b[1 + i]);
+                AROS_BSTR_setstrlen(n, b[0]);
+                hostptr = (APTR)n;
+                bstr += FMT_BSTR_SIZE;
+            }
             CopyMem(&hostptr, dst, sizeof(APTR));
             dst += sizeof(APTR);
         } else if (*f == 'd' || *f == 'u' || *f == 'x' || *f == 'c' || *f == 'D' || *f == 'U' || *f == 'X') {
@@ -993,8 +1014,8 @@ static ULONG fmt_text(const char *fmt, IPTR *args, int n, char *out, ULONG room)
     {
         if (*f == '%' && f[1] != '%')
         {
-            const char *start = f++;
-            char spec[32], *dst;
+            const char *start = f++, *text = NULL;
+            char spec[32], bstr[256], *dst;
             int slen, r;
 
             while (*f == '-' || *f == '+' || *f == ' ' || *f == '0' ||
@@ -1008,9 +1029,21 @@ static ULONG fmt_text(const char *fmt, IPTR *args, int n, char *out, ULONG room)
             /* locale.library's RawDoFmt() knows %D and %U, snprintf() does not */
             if (spec[slen - 1] == 'D') spec[slen - 1] = 'd';
             else if (spec[slen - 1] == 'U') spec[slen - 1] = 'u';
+            else if (spec[slen - 1] == 'b')
+            {
+                /* the program's BSTR has another form than a native one */
+                const UBYTE *b = ai < n ? (const UBYTE *)args[ai] : NULL;
+
+                if (slen > 2 && spec[slen - 2] == 'l') spec[--slen] = 0;
+                spec[slen - 1] = 's';
+                if (b) memcpy(bstr, b + 1, b[0]);
+                bstr[b ? b[0] : 0] = 0;
+                text = bstr;
+            }
             dst = out && len < room ? out + len : NULL;
-            r = ai < n ? snprintf(dst, dst ? room - len : 0, spec, args[ai++])
+            r = ai < n ? snprintf(dst, dst ? room - len : 0, spec, text ? (IPTR)text : args[ai])
                        : snprintf(dst, dst ? room - len : 0, "%s", spec);
+            if (ai < n) ai++;
             if (r > 0) len += r;
         }
         else
@@ -2350,8 +2383,16 @@ static void window_views_gone(struct M68KEmuContext *ctx, struct RastPort *rp, s
         }
         else if (l && native == l && type == M68K_SHADOW_LAYER)
         {
+            ULONG damage = m68k_read32(ctx, m + M68K_LAYER_DAMAGELIST);
+
             ctx->shadow_map[i] = ctx->shadow_map[--ctx->num_shadows];
             M68KEmu_HeapFree(ctx, m, M68K_SIZEOF_LAYER_SHADOW + M68K_SIZEOF_CLIPRECT);
+            if (damage)
+            {
+                shadow_remove(ctx, damage);
+                M68KEmu_HeapFree(ctx, damage, M68K_SIZEOF_REGION);
+                i = 0;                          /* the entries moved */
+            }
         }
         else
             i++;
@@ -2480,6 +2521,11 @@ static ULONG setup_window_shadow(struct M68KEmuContext *ctx, struct Window *w)
             m68k_layer_bounds(ctx, ml, w->WLayer);
             shadow_register(ctx, ml, w->WLayer, M68K_SHADOW_LAYER);
             m68k_write32(ctx, mw + M68K_WIN_WLAYER, ml);
+            /* a layer has this region as long as it lives; DOpus 5 clips its
+               own region to it to redraw what was damaged */
+            if (w->WLayer->DamageList)
+                m68k_write32(ctx, ml + M68K_LAYER_DAMAGELIST,
+                             shadow_create_by_name(ctx, "Region", w->WLayer->DamageList));
             if (mrp) m68k_write32(ctx, mrp + M68K_RP_LAYER, ml);
         }
     }
