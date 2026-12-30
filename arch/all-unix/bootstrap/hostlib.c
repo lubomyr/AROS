@@ -9,6 +9,10 @@
 
 #include "hostlib.h"
 
+#if defined(__ANDROID__) && defined(__aarch64__)
+#include "../../all-android/bootstrap/hostcall.h"
+#endif
+
 #define D(x)
 
 static inline void GetErrorStr(char **error)
@@ -43,6 +47,15 @@ void *Host_HostLib_GetPointer(void *handle, const char *symbol, char **error)
     void *ret = dlsym(handle, symbol);
 
     GetErrorStr(error);
+#if defined(__ANDROID__) && defined(__aarch64__)
+    /* AROS code doesn't care about x18, but host functions do */
+    if (ret)
+    {
+        ret = HostCall_Wrap(symbol, ret);
+        if (!ret && error)
+            *error = "Too many host functions";
+    }
+#endif
     return ret;
 }
 

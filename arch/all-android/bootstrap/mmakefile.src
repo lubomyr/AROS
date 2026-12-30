@@ -1,7 +1,7 @@
 
 include $(SRCDIR)/config/aros.cfg
 
-FILES         := main filesystem kputc kickstart runtime ui
+FILES         := main filesystem kputc kickstart runtime ui hostcall
 USER_INCLUDES := -I$(SRCDIR)/arch/all-unix/bootstrap \
 		 -I$(SRCDIR)/arch/all-hosted/bootstrap \
 		 -isystem $(SRCDIR)/bootstrap/include \

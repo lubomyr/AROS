@@ -145,6 +145,9 @@ void cpu_DispatchContext(struct Task *task, regs_t *regs, struct PlatformData *p
         /* Manipulate the current cpu context so Exec_Exception gets
            excecuted after we leave the kernel resp. the signal handler. */
         PC(regs) = (IPTR)cpu_Exception;
+#ifdef PREPARE_EXCEPTION
+        PREPARE_EXCEPTION();
+#endif
     }
 
     /*

@@ -27,10 +27,13 @@
 #include <runtime.h>
 
 #include "android.h"
+#include "hostcall.h"
 #include "kickstart.h"
 #include "platform.h"
 
 #define D(x) x
+
+extern void *HostIFace;
 
 /*
  * This is Android-hosted kicker.
@@ -231,6 +234,9 @@ int Java_org_aros_bootstrap_AROSBootstrap_Kick(JNIEnv* env, jobject this, jobjec
         /* Drivers check for errors. AROS must survive if the application stops playing the sound. */
         signal(SIGPIPE, SIG_IGN);
 
+#ifdef __aarch64__
+        HostCall_Init(HostIFace);
+#endif
         D(kprintf("[Bootstrap] entering kernel at %p...\n", EntryPoint));
         i = EntryPoint(BootMsg, AROS_BOOT_MAGIC);
         /* This is a copy of Java VM process, it must not run its exit handlers */

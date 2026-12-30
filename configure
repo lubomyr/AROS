@@ -11110,8 +11110,6 @@ case "$target_os" in
 
                     android_sysinc="$android_ndk_bin/../sysroot/usr/include"
                     aros_kernel_includes="-isystem $android_sysinc/$target_cpu-linux-android -isystem $android_sysinc -D__ANDROID__ -D__ANDROID_API__=$aros_ndk_version"
-
-                                                            aros_isa_flags="$aros_isa_flags -ffixed-x18"
                 elif test "$aros_android_ndk" = "none"; then
                                         aros_kernel_cflags="-mandroid"
                     aros_kernel_ldflags="-mandroid"

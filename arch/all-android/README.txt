@@ -115,8 +115,12 @@ used. If ANDROID_HOME is set, configure finds the SDK and the newest NDK inside 
 which is unpacked to application's private storage upon the first start; nothing has to be copied by hand.
 By default it is signed with ~/.android/debug.keystore.
 
- All AROS code for this target is compiled with -ffixed-x18, and the toolchain libraries must be too: Android's
-libraries use this register for a shadow call stack. Don't reuse a toolchain built for plain linux-aarch64.
+ Android's libraries use x18 register as a pointer to a shadow call stack, while in the AROS ABI it's an ordinary
+scratch register. The two are reconciled by the bootstrap, which gives AROS a stub for every host function (see
+bootstrap/hostcall.c). AROS code is compiled as usual and is binary compatible with other aarch64 ports. A host
+function must be obtained using hostlib.resource. A function pointer received from the host in any other way must
+not be called directly, and AROS functions must not be given to the host as callbacks. The only exceptions are
+signal handlers of the kernel and the entry function of pthread_create().
 
  The semi-transparent button in the bottom left corner of the screen opens Android's on-screen keyboard. If the
 keyboard covers the button, close it with the 'Back' gesture or button.

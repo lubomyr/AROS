@@ -6,6 +6,7 @@
 
 #include "hostinterface.h"
 #include "kernel_base.h"
+#include "kernel_debug.h"
 #include "kernel_globals.h"
 #include "kernel_intern.h"
 #include "kernel_unix.h"
@@ -70,13 +71,64 @@ struct LinuxExtraRecord
 static ULONG sveCapacity;
 
 #ifdef HOST_OS_android
-/* 256 nested calls. Only host libraries use this stack, and it grows upwards. */
-#define SHADOW_STACK_SIZE 2048
+/*
+ * Only host libraries use shadow stacks, and these grow upwards. One level is
+ * 128 nested calls. A task starts with level 0, exception handlers use the rest.
+ */
+#define SHADOW_LEVEL_SIZE  1024
+#define SHADOW_TASK_LEVELS 4
+#define SHADOW_STACK_SIZE  (SHADOW_LEVEL_SIZE * SHADOW_TASK_LEVELS)
+#define SHADOW_IRQ_LEVELS  16
 
-/* The shadow stack is placed behind the space reserved for SVE state */
-void android_InitShadowStack(struct AROSCPUContext *ctx)
+/* The variable in the bootstrap */
+static APTR volatile *hostShadow;
+
+static UBYTE irqShadow[SHADOW_IRQ_LEVELS][SHADOW_LEVEL_SIZE] __attribute__((aligned(16)));
+static volatile ULONG irqLevel;
+
+/* These belong to the running task */
+APTR android_TaskShadow;
+ULONG android_TaskShadowLevel;
+
+/*
+ * These two are called with SupervisorCount above zero. Another signal can
+ * arrive at any point here, but it will not switch tasks, and its handler sets
+ * the same value upon exit.
+ */
+static void setHostShadow(ULONG level)
 {
-    ctx->regs.x[18] = (UQUAD)(IPTR)(ctx + 1) + sveCapacity;
+    ULONG taskLevel = android_TaskShadowLevel;
+
+    if (level)
+    {
+        if (level > SHADOW_IRQ_LEVELS)
+            level = SHADOW_IRQ_LEVELS;
+        *hostShadow = irqShadow[level - 1];
+        return;
+    }
+    if (taskLevel >= SHADOW_TASK_LEVELS)
+        taskLevel = SHADOW_TASK_LEVELS - 1;
+    *hostShadow = (UBYTE *)android_TaskShadow + taskLevel * SHADOW_LEVEL_SIZE;
+}
+
+void android_EnterSignal(void)
+{
+    setHostShadow(++irqLevel);
+}
+
+void android_LeaveSignal(void)
+{
+    setHostShadow(--irqLevel);
+}
+
+void android_RestoreShadowStack(struct AROSCPUContext *ctx)
+{
+    /* A new task. The stack is placed behind the space reserved for SVE state. */
+    if (!ctx->shadowStack)
+        ctx->shadowStack = (UBYTE *)(ctx + 1) + sveCapacity;
+
+    android_TaskShadow      = ctx->shadowStack;
+    android_TaskShadowLevel = ctx->shadowLevel;
 }
 #endif
 
@@ -109,6 +161,18 @@ static int linux_InitFPContext(struct KernelBase *KernelBase)
         KernelBase->kb_ContextSize = sizeof(struct AROSCPUContext) + sveCapacity;
     }
 #ifdef HOST_OS_android
+    {
+        void *bootstrap = HostIFace->hostlib_Open("libAROSBootstrap.so", NULL);
+
+        if (bootstrap)
+            hostShadow = HostIFace->hostlib_GetPointer(bootstrap, "AROS_ShadowStack", NULL);
+        if (!hostShadow)
+        {
+            krnPanic(KernelBase, "The bootstrap is too old");
+            return FALSE;
+        }
+        android_TaskShadow = *hostShadow;
+    }
     KernelBase->kb_ContextSize = sizeof(struct AROSCPUContext) + sveCapacity + SHADOW_STACK_SIZE;
 #endif
     return TRUE;

@@ -29,6 +29,22 @@ typedef ucontext_t regs_t;
 #define SIGHANDLER      linux_sighandler
 typedef void (*SIGHANDLER_T)(int);
 
+/*
+ * Android uses x18 as a pointer to the shadow call stack: its libraries keep a
+ * copy of return addresses there. In the AROS ABI it's a scratch register, and
+ * the bootstrap sets it on every call to a host function (see hostcall.c there).
+ * Our part is to tell which stack to use. Every task needs an own one, because
+ * it can be preempted inside a host function. So do signal handlers, because
+ * they can interrupt it, see SUPERVISOR_ENTER.
+ */
+#ifdef HOST_OS_android
+extern APTR android_TaskShadow;
+extern ULONG android_TaskShadowLevel;
+
+/* The task may be inside a host function, exception handler must not reuse its stack */
+#define PREPARE_EXCEPTION() (android_TaskShadowLevel++)
+#endif
+
 #define GLOBAL_SIGNAL_INIT(sighandler)                                  \
     static void sighandler ## _gate (int sig, siginfo_t *info, void *sc) \
     {                                                                   \
@@ -98,25 +114,26 @@ do {                                                                        \
     CopyMemQuick(&(sc)->uc_mcontext.regs[0], (cc)->regs.x,                  \
                  AARCH64_GPREGS_SIZE);                                      \
     (cc)->regs.cpsr = (ULONG)CPSR(sc);                                      \
+    SAVE_SHADOW_STACK(cc);                                                  \
     linux_TransferFPState((cc), (sc), TRUE);                                \
 } while(0)
 
-/*
- * Android reserves x18 for the shadow call stack: its libraries keep a copy of
- * return addresses at the address given there. AROS code never touches x18 (it
- * is compiled with -ffixed-x18), but every task needs an own stack, because it
- * can be preempted inside a host function.
- */
 #ifdef HOST_OS_android
-void android_InitShadowStack(struct AROSCPUContext *ctx);
-#define INIT_SHADOW_STACK(cc) do { if (!(cc)->regs.x[18]) android_InitShadowStack(cc); } while(0)
+#define SAVE_SHADOW_STACK(cc)                                               \
+do {                                                                        \
+    (cc)->shadowStack = android_TaskShadow;                                 \
+    (cc)->shadowLevel = android_TaskShadowLevel;                            \
+} while(0)
+void android_RestoreShadowStack(struct AROSCPUContext *ctx);
+#define RESTORE_SHADOW_STACK(cc) android_RestoreShadowStack(cc)
 #else
-#define INIT_SHADOW_STACK(cc) do { } while(0)
+#define SAVE_SHADOW_STACK(cc)    do { } while(0)
+#define RESTORE_SHADOW_STACK(cc) do { } while(0)
 #endif
 
 #define RESTOREREGS(cc, sc)                                                 \
 do {                                                                        \
-    INIT_SHADOW_STACK(cc);                                                  \
+    RESTORE_SHADOW_STACK(cc);                                               \
     CopyMemQuick((cc)->regs.x, &(sc)->uc_mcontext.regs[0],                  \
                  AARCH64_GPREGS_SIZE);                                      \
     CPSR(sc) = (cc)->regs.cpsr;                                             \
@@ -158,6 +175,8 @@ struct AROSCPUContext
 {
     struct ExceptionContext regs;
     int errno_backup;
+    ULONG shadowLevel;                  /* These two are used only on Android */
+    APTR shadowStack;
     /*
      * regs.fpuContext points here in task contexts (see PREPARE_INITIAL_CONTEXT).
      * It stays NULL in the temporary context of core_TrapHandler(), which
