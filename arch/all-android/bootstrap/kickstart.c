@@ -53,8 +53,9 @@ int InputPipe;
 /* Sound data for the application, used by android.audio AHI driver */
 int AudioPipe;
 
-/* This is 85 ms of 16-bit stereo at 48 KHz. Larger buffer means larger delay. */
-#define AUDIO_PIPE_SIZE 16384
+/* This is 340 ms of 16-bit stereo at 48 KHz. The driver normally keeps it about a half
+   full: AudioTrack takes the data in large bursts. */
+#define AUDIO_PIPE_SIZE 65536
 
 /*
  * Text of an alert is passed here. Kickstart's own data is private to AROS process

@@ -144,7 +144,8 @@ connected before AROS starts or reboots. A long press on the pointer mode button
 both screens instead.
 
  Sound works via android.audio AHI driver. AROS process has no access to Android services, so the driver sends data to
-the application through a pipe, and the application plays it. Recording is not supported.
+the application through a pipe, and the application plays it. Recording is not supported. Android takes the sound in
+large bursts, so the driver mixes at an even pace of its own and keeps a reserve in the pipe. The delay is about 0.3 s.
 
  Network needs no setup: bsdsocket.library passes calls of AROS and m68k programs to sockets of Android, so they use
 whatever connection the device has (Wi-Fi, mobile, VPN). Only IPv4 TCP and UDP are supported. Raw sockets (ping) and

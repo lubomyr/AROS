@@ -24,4 +24,7 @@ VOID ANDROIDA_Cleanup(void);
 /* Never blocks. Returns number of bytes written, which can be less than requested, or -1. */
 LONG ANDROIDA_Write(APTR buffer, ULONG size);
 
+/* Returns number of bytes in the pipe that the application hasn't read yet, or -1. */
+LONG ANDROIDA_Pending(void);
+
 #endif
