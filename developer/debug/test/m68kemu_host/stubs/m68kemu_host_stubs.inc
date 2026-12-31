@@ -14,6 +14,7 @@ extern "C" {
 void  M68KEmu_FreeNestCpus(struct M68KEmuContext *, struct M68KTaskState *) {}
 void  m68k_chipset_close(struct M68KEmuContext *) {}
 void  m68k_paula_free(struct M68KEmuContext *) {}
+void  m68k_paula_release(struct M68KEmuContext *, struct IORequest *) {}
 #endif
 void  m68k_publish_screens(struct M68KEmuContext *, ULONG, struct Library *) {}
 void  m68k_publish_gfxbase(struct M68KEmuContext *, ULONG, struct Library *) {}

@@ -781,6 +781,11 @@ static void m68k_paula_free(struct M68KEmuContext *ctx)
 {
     (void)ctx;
 }
+static void m68k_paula_release(struct M68KEmuContext *ctx, struct IORequest *io)
+{
+    (void)io;
+    m68k_paula_free(ctx);
+}
 
 static void audio_discard_write_msg(struct Message *msg)
 {

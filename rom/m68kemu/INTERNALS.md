@@ -2529,8 +2529,8 @@ Every read calls `beam_advance(ctx, 2)`: 2 colour clocks per register access.
 | 0x0A0-0x0DF | AUD0-3 LCH/LCL/LEN/PER/VOL | per channel `ch = 0..3` at `0x0A0 + ch * 0x10`: `+0` `LCH` (bits 4-0 -> 21-bit chip addr), `+2` `LCL` (`val & 0xFFFE`; reevaluates DMA start if no guest holder, DMA off, and `LEN` written), `+4` `LEN` (stores raw word, marks valid; submits repeat write if guest-held with DMA on, else reevaluates DMA start if DMA off; `0 -> 65536` words), `+6` `PER` (stores raw word, `0 -> 0xFFFF` in native requests), `+8` `VOL` (`val & 0x7F` clamped to 64); `+0xA` (`AUDxDAT`), `+0xC`, `+0xE` ignored |
 | other | - | ignored (includes copper `COP*`, disk `DSK*`, serial `SER*`, `POTGO`, display/bitplane `BPL*`/`DIW*`/`DDF*`/`FMODE`, sprites `SPR*`, `COLOR00-31`, and `0x200-0xFFE`) |
 
-`PER` and `VOL` send `ADCMD_PERVOL` only when the effective stored value changes,
-DMA is active, and no reload is pending. Custom register tracing
+`PER` and `VOL` send `ADCMD_PERVOL` only when the effective stored value changes
+and a buffer is playing. Custom register tracing
 (`M68KEMU_TRACE_CHIPSET=1`) records offsets below `0x200` only; ignored writes at
 `0x200-0xFFE` are not counted.
 
@@ -2548,9 +2548,22 @@ DMA is active, and no reload is pending. Custom register tracing
 - **Paula audio**: uses the program's `audio.device` allocation when attached
   via `m68k_paula_attach()`, or opens a private 4-channel `audio.device`
   allocation (node priority `ADALLOC_MINPREC`, request flag `ADIOF_NOWAIT`) for
-  register-only players. Both paths submit a `cycles = 1` write on DMA start,
-  but `paula_poll()` only polls the private allocation, latching `INTF_AUD0..3`
-  in `intreq` after a successful completion.
+  register-only players. Each channel remembers its request and key, so a
+  program can allocate the channels with several requests;
+  `m68k_paula_release()` stops only those of one request. Both paths play in
+  the same way. As on the hardware,
+  `INTF_AUD0..3` is latched in `intreq` when a buffer starts, and its handler
+  sets up the buffer after it. `paula_send()` submits the first buffer on DMA
+  start (`cur`). `paula_poll()` queues the registers behind it as soon as the
+  handler has returned, or at once if none can run (`next`), so
+  `audio.device` goes from one to the other without a gap. The reply of `cur`
+  means that `next` has started. LC and LEN written after that change the
+  queued request in place (`paula_changed()`); `audio.device` reads it when it
+  starts. If the program does not follow a channel's buffers (its interrupt is
+  disabled, and it has not cleared the request alone in INTREQ), the write
+  repeats without end, as the hardware does without the CPU, until
+  `ADCMD_FINISH` with `ADIOF_SYNCCYCLE` makes room for a new one. A followed
+  buffer shorter than 10 ms repeats for about that long (`paula_cycles()`).
   A failed write clears that channel's `DMACONR` bit and leaves `INTREQR`
   unchanged. Polling does not retry it. The program can set the channel bit
   again in `DMACON` with or without clearing it first. On the next valid start,
@@ -2563,8 +2576,9 @@ DMA is active, and no reload is pending. Custom register tracing
   the other channel. With stereo panning, AHI halves it again at center,
   leaving each channel about 12 dB below a separate hard-panned AHI voice.
   A successful write reply means the worker consumed the samples.
-  The nominal delay over a direct AHI write is 65 ms. A late handover can
-  cause a gap. ADCMD_PERVOL takes effect at its logical arrival frame, or
+  The nominal delay over a direct AHI write is 65 ms. When AHI runs out of
+  samples in a mixing pass, the worker adds 10 ms of silence, up to 60 ms in
+  all, so that later blocks arrive in time. ADCMD_PERVOL takes effect at its logical arrival frame, or
   at the next cycle boundary on a playing channel with ADIOF_SYNCCYCLE.
   A period change at that boundary, including an immediate change stamped
   there, starts the next sample with a fresh fractional phase if the step changes.

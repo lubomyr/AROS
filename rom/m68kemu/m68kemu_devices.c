@@ -301,7 +301,7 @@ void m68k_ioreq_out(struct M68KEmuContext *ctx, APTR native)
             if (io->io_Command == ADCMD_ALLOCATE)
                 m68k_paula_attach(ctx, io);
             else if (m68k_paula_holder(ctx, io))
-                m68k_paula_free(ctx);
+                m68k_paula_release(ctx, io);
             if (mark && slot->native == io && slot->m68k == a)
                 *mark = FALSE;
         }
@@ -1433,7 +1433,7 @@ BOOL m68k_release_audio_copy(struct M68KEmuContext *ctx, struct M68KIoMap *m)
     ULONG addr = m->m68k;
     m->draining = TRUE;
     if (m68k_paula_holder(ctx, io))
-        m68k_paula_free(ctx);
+        m68k_paula_release(ctx, io);
     if (m->native != io || m->m68k != addr)
         return FALSE;
     m->draining = FALSE;
@@ -1500,7 +1500,7 @@ static void audio_close(struct M68KEmuContext *ctx, struct M68KIoMap *m, BOOL te
 
     m->draining = TRUE;
     if (m68k_paula_holder(ctx, io))
-        m68k_paula_free(ctx);
+        m68k_paula_release(ctx, io);
     if (m->native != io || m->m68k != addr)
         return;
     if (m68k_task_removed(ctx))
@@ -1593,7 +1593,7 @@ static BOOL io_drain_bounded(struct M68KEmuContext *ctx, struct M68KIoMap *m,
 
     m->draining = TRUE;
     if (kind == DEV_AUDIO && m68k_paula_holder(ctx, io))
-        m68k_paula_free(ctx);
+        m68k_paula_release(ctx, io);
     if (m->native != io || m->m68k != addr)
         return TRUE;
     if (m->lost_process_port || m->waiting || !m->queued ||

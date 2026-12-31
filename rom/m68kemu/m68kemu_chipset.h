@@ -198,6 +198,7 @@ unsigned m68k_chipset_wait_irq(struct M68KEmuContext *ctx, ULONG vbr, unsigned i
 void  m68k_paula_attach(struct M68KEmuContext *ctx, struct IORequest *io);
 BOOL  m68k_paula_holder(struct M68KEmuContext *ctx, struct IORequest *io);
 void  m68k_paula_free(struct M68KEmuContext *ctx);
+void  m68k_paula_release(struct M68KEmuContext *ctx, struct IORequest *io);
 
 #ifdef __cplusplus
 }

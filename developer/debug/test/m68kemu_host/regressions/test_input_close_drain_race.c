@@ -426,6 +426,11 @@ static void Delay(ULONG ticks)
 static BOOL m68k_paula_holder(struct M68KEmuContext *ctx, struct IORequest *io)
 { (void)ctx; (void)io; return FALSE; }
 static void m68k_paula_free(struct M68KEmuContext *ctx) { (void)ctx; }
+static void m68k_paula_release(struct M68KEmuContext *ctx, struct IORequest *io)
+{
+    (void)io;
+    m68k_paula_free(ctx);
+}
 static void m68k_paula_attach(struct M68KEmuContext *ctx, struct IORequest *io)
 { (void)ctx; (void)io; }
 static void audio_begin(struct M68KEmuContext *ctx, struct M68KIoMap *m, UBYTE flags)

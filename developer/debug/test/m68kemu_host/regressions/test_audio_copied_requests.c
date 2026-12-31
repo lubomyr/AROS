@@ -385,9 +385,15 @@ static void m68k_paula_free(struct M68KEmuContext *ctx)
 {
     ctx->paula_holder = NULL;
 }
+static void m68k_paula_release(struct M68KEmuContext *ctx, struct IORequest *io)
+{
+    (void)io;
+    m68k_paula_free(ctx);
+}
 #else
 void m68k_paula_attach(struct M68KEmuContext *ctx, struct IORequest *io);
 void m68k_paula_free(struct M68KEmuContext *ctx);
+void m68k_paula_release(struct M68KEmuContext *ctx, struct IORequest *io);
 #endif
 BOOL m68k_release_audio_copy(struct M68KEmuContext *ctx, struct M68KIoMap *m);
 IPTR m68k_AbortIO(struct M68KEmuContext *ctx, void *cpu);

@@ -395,6 +395,11 @@ static void m68k_paula_free(struct M68KEmuContext *ctx)
 {
     ctx->paula_holder = NULL;
 }
+static void m68k_paula_release(struct M68KEmuContext *ctx, struct IORequest *io)
+{
+    (void)io;
+    m68k_paula_free(ctx);
+}
 #else
 void m68k_paula_attach(struct M68KEmuContext *ctx, struct IORequest *io);
 void m68k_paula_free(struct M68KEmuContext *ctx);

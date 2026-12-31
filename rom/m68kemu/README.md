@@ -130,13 +130,13 @@ are served by `m68kemu_chipset.c`:
   completion.
 - **Paula audio**: **AUD0..3 LCH/LCL/LEN/PER/VOL** (`$DFF0A0-$DFF0D8`),
   forwarded to native `audio.device` (either the program's allocated channels or
-  a private allocation for register-only players); on the private allocation,
-  single-buffer completion latches `INTF_AUD0..3` in `INTREQ`. `AUDxDAT` (PIO
-  audio) is ignored. A failed write clears the channel bit in `DMACONR`
+  a private allocation for register-only players). The start of each buffer
+  latches `INTF_AUD0..3` in `INTREQ`, and the next one is queued behind it.
+  `AUDxDAT` (PIO audio) is ignored. A failed write clears the channel bit in `DMACONR`
   without changing `INTREQR`. To restart, the program sets that bit again
   in `DMACON`. On the native mixer, the interrupt marks logical
-  sample consumption. The nominal delay over direct AHI playback is 65 ms,
-  and a late handover can cause a gap.
+  sample consumption. The nominal delay over direct AHI playback is 65 ms.
+  It grows by up to 60 ms if the driver ran out of samples.
   The mixer requires `ahi.device` V6 or later for 32-bit stereo output.
   With stereo panning, headroom for two channels per side and center pan
   together lower each channel by about 12 dB compared with separate AHI voices.
