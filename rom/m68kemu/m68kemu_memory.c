@@ -619,6 +619,8 @@ void M68KEmu_HeapFree(struct M68KEmuContext *ctx, ULONG addr, ULONG size)
        must allow for entries moving. */
     if (ctx->num_port_twins)
         m68k_port_twins_freed(ctx, blk, blk + blk_size);
+    if (ctx->num_area_twins)
+        m68k_area_twins_freed(ctx, blk, blk + blk_size);
 
     /* Insert in address order */
     prev = 0;

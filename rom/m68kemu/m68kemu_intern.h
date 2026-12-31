@@ -352,6 +352,15 @@ struct M68KEmuContext
     struct M68KChild *held_children; /* exited children awaiting their own I/O */
     struct M68KHoldWaiter *hold_exiting; /* children inside m68k_ts_drop() taking holds */
     struct MsgPort *retired_twins;  /* disarmed port twins kept until context teardown */
+    struct M68KImageCopy *image_copies; /* pictures of the program's own image classes */
+    struct
+    {
+        struct Gadget *gadget;
+        struct Window *window;
+        BOOL layout;
+    } late_draws[8];                /* gadgets of the program's classes drawn without its code */
+    volatile UWORD num_late_draws;
+    UWORD   num_area_twins;         /* AreaInfo and TmpRas twins in shadow_map[] */
     UWORD   num_port_twins;         /* port twins in shadow_map[], never fewer than there are */
     struct SignalSemaphore input_control;   /* registration, removal and input.device close */
     struct M68KInputHandler *input_handlers;
@@ -370,7 +379,7 @@ struct M68KEmuContext
     ULONG   boopsi_calls;          /* 68k code calling the dispatcher of a class the program built itself */
     ULONG   boopsi_logged;
     ULONG   bclasses[M68KEMU_MAX_BCLASSES];
-    struct M68KBoopsiObj { ULONG m68k; APTR native; ULONG strbuf, strsize, boxbuf, boxsize; APTR owned[8];
+    struct M68KBoopsiObj { ULONG m68k; APTR native; ULONG strbuf, strsize, boxbuf, boxsize; APTR owned[8]; APTR varargs;
                            ULONG dt_bmh, dt_colors, dt_colorsize, dt_bm[2];
                            ULONG dt_palette[2], dt_palettesize[2]; BOOL dt_object;
                            ULONG dt_planes[2], dt_planesize[2]; UBYTE dt_own[2]; } bobjs[M68KEMU_MAX_BOBJS];   /* dt_*: RDT1/RDT2, a datatype object's 68k copies, BitMaps and plane snapshots */
@@ -763,6 +772,8 @@ struct MsgPort *m68k_port_twin(struct M68KEmuContext *ctx, ULONG mport, BOOL *ow
 BOOL  m68k_port_has_twin(struct M68KEmuContext *ctx, ULONG mport);
 void  m68k_port_twin_pin(struct M68KEmuContext *ctx, struct MsgPort *port);
 void  m68k_port_twins_freed(struct M68KEmuContext *ctx, ULONG start, ULONG end);
+void  m68k_late_draw(struct M68KEmuContext *ctx);
+void  m68k_area_twins_freed(struct M68KEmuContext *ctx, ULONG start, ULONG end);
 void  m68k_port_twins_cleanup(struct M68KEmuContext *ctx);
 ULONG m68k_msg_from_native(struct M68KEmuContext *ctx, struct Message *m);
 void  m68k_reply(struct M68KEmuContext *ctx, ULONG mmsg);

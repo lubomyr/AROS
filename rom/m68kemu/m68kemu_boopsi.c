@@ -62,10 +62,16 @@ void *shadow_lookup(struct M68KEmuContext *ctx, ULONG m68k_addr);
 void  shadow_remove(struct M68KEmuContext *ctx, ULONG m68k_addr);
 ULONG shadow_register(struct M68KEmuContext *ctx, ULONG m68k_addr, void *native, UWORD type);
 ULONG m68k_window_shadow(struct M68KEmuContext *ctx, struct Window *w);
+ULONG m68k_window_shadow_make(struct M68KEmuContext *ctx, struct Window *w);
+void m68k_window_shadow_drop(struct M68KEmuContext *ctx, ULONG mw);
+void m68k_window_box(struct M68KEmuContext *ctx, ULONG mw, struct Window *w, BOOL real);
 void  m68k_window_closed(struct M68KEmuContext *ctx, ULONG mw);
 
 static void *shadow_typed(struct M68KEmuContext *ctx, ULONG addr, UWORD type);
 void m68k_image_gone(struct M68KEmuContext *ctx, APTR image);
+APTR m68k_image_before(struct M68KEmuContext *ctx, Object *o, Msg msg);
+void m68k_image_after(struct M68KEmuContext *ctx, Object *o, Msg msg, APTR before);
+BOOL m68k_image_show(struct M68KEmuContext *ctx, Object *o, Msg msg);
 APTR m68k_image_object(struct M68KEmuContext *ctx, ULONG mi);
 
 #define SHADOW_BOBJ   31
@@ -593,6 +599,75 @@ static STRPTR *strarray_in(struct M68KEmuContext *ctx, ULONG a)
     return native;
 }
 
+/* BUTTON_VarArgs: the arguments of the format in GA_Text, laid out as native
+   RawDoFmt() reads them: a word or longword in native byte order, a native
+   pointer for a string */
+#define VARARGS_MAX   32
+#define VARARGS_SIZE  (VARARGS_MAX * sizeof(APTR))
+
+static APTR varargs_in(struct M68KEmuContext *ctx, ULONG mo, ULONG a, const char *f)
+{
+    struct M68KBoopsiObj *b = bobj_of(ctx, mo);
+    UBYTE *native = b ? b->varargs : NULL, *p;
+    int n = 0;
+
+    if (!a || !f)
+        return NULL;
+    if (!native)
+    {
+        if (!(native = AllocVec(VARARGS_SIZE, MEMF_CLEAR)))
+            return NULL;
+        keep(ctx, mo, native);
+        if (b)
+            b->varargs = native;
+    }
+    p = native;
+    for (; *f && n < VARARGS_MAX; f++)
+    {
+        BOOL is_long = FALSE;
+
+        if (*f != '%')
+            continue;
+        f++;
+        while (*f == '-' || *f == '.' || (*f >= '0' && *f <= '9')) f++;
+        if (*f == 'l') { is_long = TRUE; f++; }
+        if (!*f)
+            break;
+        if (*f == 's' || *f == 'b')
+        {
+            APTR s;
+
+            if (!m68k_in_mem(ctx, a, 4))
+                break;
+            /* a BSTR is told apart by the native side: hand it no pointer */
+            s = *f == 's' ? m68k_to_host(ctx, m68k_read32(ctx, a)) : NULL;
+            CopyMem(&s, p, sizeof(s));
+            p += sizeof(s); a += 4; n++;
+        }
+        else if (strchr("dDuUxXc", *f))
+        {
+            if (!m68k_in_mem(ctx, a, is_long ? 4 : 2))
+                break;
+            if (is_long)
+            {
+                ULONG v = m68k_read32(ctx, a);
+                CopyMem(&v, p, sizeof(v));
+                p += sizeof(v); a += 4;
+            }
+            else
+            {
+                UWORD v = m68k_read16(ctx, a);
+                CopyMem(&v, p, sizeof(v));
+                p += sizeof(v); a += 2;
+            }
+            n++;
+        }
+    }
+    /* what could not be read stays zero, never an old pointer */
+    memset(p, 0, native + VARARGS_SIZE - p);
+    return native;
+}
+
 static struct TextAttr *textattr_in(struct M68KEmuContext *ctx, ULONG ta)
 {
     struct TextAttr *native = AllocVec(sizeof(*native), MEMF_CLEAR);
@@ -1066,6 +1141,19 @@ static struct TagItem *tags_in(struct M68KEmuContext *ctx, ULONG mtags, ULONG mo
                 }
             }
             break;
+        case LBNCA_Integer:
+            ti->ti_Data = raw;      /* node_ints_in() reads it */
+            break;
+        case BUTTON_VarArgs:
+        {
+            /* the format is in the same list, or the one the gadget has */
+            struct TagItem *text = FindTagItem(GA_Text, t);
+            struct Gadget *g = text ? NULL : shadow_lookup(ctx, mo);
+
+            ti->ti_Data = (IPTR)varargs_in(ctx, mo, raw,
+                text ? (const char *)text->ti_Data : g ? (const char *)g->GadgetText : NULL);
+            break;
+        }
         case CHOOSER_LabelArray:
         case RADIOBUTTON_LabelArray:
             ti->ti_Data = raw ? (IPTR)keep(ctx, mo, strarray_in(ctx, raw)) : 0;
@@ -1210,6 +1298,16 @@ static ULONG attr_out(struct M68KEmuContext *ctx, ULONG mo, ULONG attr, IPTR v)
             m68k_write16(ctx, buf + 6, box->Height);
         }
         return buf;
+    case CHOOSER_Labels:
+    case LISTBROWSER_Labels:
+    case CLICKTAB_Labels:
+    case RADIOBUTTON_Labels:
+    case SPEEDBAR_Buttons:
+        /* the program's own list, not the native one list_in() made for it */
+        for (int i = 0; v && i < M68KEMU_MAX_BLISTS; i++)
+            if (ctx->blists[i].m68k && ctx->blists[i].native == (struct List *)v)
+                return ctx->blists[i].m68k;
+        break;
     }
     return value_to_m68k(ctx, v);
 }
@@ -1300,7 +1398,7 @@ static ULONG get_attr(struct M68KEmuContext *ctx, ULONG mo, Object *o, ULONG att
 /* ---------------------------------------------------------------------- */
 /* methods                                                                 */
 
-static ULONG node_out(struct M68KEmuContext *ctx, struct Node *n);
+static ULONG node_out(struct M68KEmuContext *ctx, struct Node *n, ULONG size);
 
 /* RDT1: drop the BitMap stand-in of one slot after a layout that may have
    replaced the native bitmap; the next read makes a fresh one */
@@ -1517,7 +1615,7 @@ static IPTR do_method(struct M68KEmuContext *ctx, ULONG mo, Object *o, ULONG mms
         {
             if (gadget)
                 sync_gadget(ctx, mo, o);
-            return r ? node_out(ctx, (struct Node *)r) : 0;
+            return r ? node_out(ctx, (struct Node *)r, 0) : 0;
         }
         if (id == LBM_REMNODE && r && mnode)
             shadow_remove(ctx, mnode);
@@ -2586,14 +2684,17 @@ static IPTR thunk_clib_GetClass(struct M68KEmuContext *ctx, void *cpu)
     return m68k_class_of(ctx, cl);
 }
 
-/* label nodes: an m68k Node standing in for the native one */
-static ULONG node_out(struct M68KEmuContext *ctx, struct Node *n)
+/* label nodes: an m68k Node standing in for the native one; the program
+   may ask for a larger one to keep data of its own behind the Node */
+static ULONG node_out(struct M68KEmuContext *ctx, struct Node *n, ULONG size)
 {
     ULONG mn;
     if (!n) return 0;
-    if (!(mn = M68KEmu_HeapAlloc(ctx, NODE_SIZE, MEMF_CLEAR)))
+    if (size < NODE_SIZE)
+        size = NODE_SIZE;
+    if (!(mn = M68KEmu_HeapAlloc(ctx, size, MEMF_CLEAR)))
         return 0;
-    memset(ctx->mem + mn, 0, NODE_SIZE);
+    memset(ctx->mem + mn, 0, size);
     if (!shadow_register(ctx, mn, n, SHADOW_BNODE))
     {
         M68KEmu_HeapFree(ctx, mn, 0);
@@ -2602,15 +2703,51 @@ static ULONG node_out(struct M68KEmuContext *ctx, struct Node *n)
     return mn;
 }
 
+/* LBNCA_Integer points to a longword, which the class reads during the call:
+   hand it one in native byte order. ints has room for LB_INTS. */
+#define LB_INTS 16
+static void node_ints_in(struct M68KEmuContext *ctx, struct TagItem *t, LONG *ints)
+{
+    int n = 0;
+
+    for (; t && t->ti_Tag != TAG_DONE; t++)
+    {
+        if (t->ti_Tag != LBNCA_Integer)
+            continue;
+        if (n < LB_INTS && t->ti_Data && m68k_in_mem(ctx, (ULONG)t->ti_Data, 4))
+        {
+            ints[n] = (LONG)m68k_read32(ctx, (ULONG)t->ti_Data);
+            t->ti_Data = (IPTR)&ints[n++];
+        }
+        else
+            t->ti_Data = 0;
+    }
+}
+
 /* -36: AllocXxxNodeA(A0=tags) or (D0=n, A0=tags) */
 static IPTR thunk_clib_AllocNode(struct M68KEmuContext *ctx, void *cpu)
 {
     struct M68KClassLib *c = CLIB;
     struct TagItem *t;
     struct Node *n;
+    LONG ints[LB_INTS];
+    ULONG size = 0, mn;
     if (!c) return 0;
     t = tags_in(ctx, THUNK_A(0), 0);
     keep_adopt(ctx, 0, 0);
+    if (c->kind == CK_LISTBROWSER)
+    {
+        struct TagItem *ti;
+
+        /* only the program's node grows: the native one is not its to use */
+        for (ti = t; ti && ti->ti_Tag != TAG_DONE; ti++)
+            if (ti->ti_Tag == LBNA_NodeSize)
+            {
+                size = (ULONG)ti->ti_Data;
+                ti->ti_Tag = TAG_IGNORE;
+            }
+        node_ints_in(ctx, t, ints);
+    }
     if (c->kind == CK_NODES)
         n = AROS_LVO_CALL1(struct Node *, AROS_LCA(struct TagItem *, t, A0),
                            struct Library *, c->native, 6, );
@@ -2619,7 +2756,9 @@ static IPTR thunk_clib_AllocNode(struct M68KEmuContext *ctx, void *cpu)
                            AROS_LCA(struct TagItem *, t, A0),
                            struct Library *, c->native, 6, );
     FreeVec(t);
-    return node_out(ctx, n);
+    if (!(mn = node_out(ctx, n, size)) && n)
+        AROS_LVO_CALL1NR(void, AROS_LCA(struct Node *, n, A0), struct Library *, c->native, 7, );
+    return mn;
 }
 
 /* -42: FreeXxxNode(A0=node) */
@@ -2641,9 +2780,12 @@ static IPTR thunk_clib_SetNodeAttrs(struct M68KEmuContext *ctx, void *cpu)
     struct M68KClassLib *c = CLIB;
     struct Node *n = shadow_lookup(ctx, THUNK_A(0));
     struct TagItem *t;
+    LONG ints[LB_INTS];
     if (!c || !n) return 0;
     t = tags_in(ctx, THUNK_A(1), 0);
     keep_adopt(ctx, 0, 0);
+    if (c->kind == CK_LISTBROWSER)
+        node_ints_in(ctx, t, ints);
     AROS_LVO_CALL2NR(void, AROS_LCA(struct Node *, n, A0), AROS_LCA(struct TagItem *, t, A1),
                      struct Library *, c->native, 8, );
     FreeVec(t);
@@ -2901,7 +3043,7 @@ static ULONG tags_out(struct M68KEmuContext *ctx, struct TagItem *t)
 /* Keep ownership outside the message. The program can change its pointers. */
 struct MethodShadows
 {
-    ULONG rp, gi_rp, gi;
+    ULONG rp, gi_rp, gi, win;
 };
 
 static void method_port_free(struct M68KEmuContext *ctx, ULONG mrp)
@@ -2919,6 +3061,8 @@ static void method_done(struct M68KEmuContext *ctx, const struct MethodShadows *
         shadow_destroy(ctx, shadow_find_layout("GadgetInfo"), s->gi);
     method_port_free(ctx, s->gi_rp);
     method_port_free(ctx, s->rp);
+    if (s->win)
+        m68k_window_shadow_drop(ctx, s->win);
 }
 
 static BOOL method_port(struct M68KEmuContext *ctx, ULONG field, struct RastPort *rp,
@@ -2958,6 +3102,11 @@ static BOOL method_ginfo(struct M68KEmuContext *ctx, ULONG field, struct GadgetI
         return FALSE;
     m68k_write32(ctx, field, m);
     m68k_write32(ctx, m, native_to_m68k(ctx, gi->gi_Screen, 0));
+    /* OpenWindow() lays out and draws the gadgets before the program has the
+       window. Its class may take the size from there (DAPlayer's cover), so
+       the window is shown to it for the length of the method. */
+    if (gi->gi_Window && !native_to_m68k(ctx, gi->gi_Window, M68K_SHADOW_WINDOW))
+        s->win = m68k_window_shadow_make(ctx, gi->gi_Window);
     m68k_write32(ctx, m + 4, native_to_m68k(ctx, gi->gi_Window, M68K_SHADOW_WINDOW));
     m68k_write32(ctx, m + 8, native_to_m68k(ctx, gi->gi_Requester, 0));
     m68k_write32(ctx, m + 16, native_to_m68k(ctx, gi->gi_Layer, M68K_SHADOW_LAYER));
@@ -3082,6 +3231,99 @@ static BOOL button_input(struct M68KClassRec *rec, Object *o, Msg msg, IPTR *res
     return TRUE;
 }
 
+/* Intuition lays out and draws the gadgets of a window the user sizes in the
+   input task, where the program's code cannot run. A gadget of its own class
+   is noted here, and the program woken to draw it itself. */
+static void late_draw_note(struct M68KEmuContext *ctx, Object *o, Msg msg)
+{
+    struct GadgetInfo *gi;
+    struct Window *w;
+    UWORD i;
+
+    if (msg->MethodID == GM_LAYOUT)
+        gi = ((struct gpLayout *)msg)->gpl_GInfo;
+    else if (msg->MethodID == GM_RENDER)
+        gi = ((struct gpRender *)msg)->gpr_GInfo;
+    else
+        return;
+    if (!gi || !(w = gi->gi_Window) || gi->gi_Requester)
+        return;
+    Forbid();
+    for (i = 0; i < ctx->num_late_draws; i++)
+        if (ctx->late_draws[i].gadget == (struct Gadget *)o && ctx->late_draws[i].window == w)
+            break;
+    if (i < sizeof(ctx->late_draws) / sizeof(ctx->late_draws[0]))
+    {
+        if (i == ctx->num_late_draws)
+        {
+            ctx->late_draws[i].gadget = (struct Gadget *)o;
+            ctx->late_draws[i].window = w;
+            ctx->late_draws[i].layout = FALSE;
+            ctx->num_late_draws++;
+        }
+        if (msg->MethodID == GM_LAYOUT)
+            ctx->late_draws[i].layout = TRUE;
+        if (w->UserPort && (w->UserPort->mp_Flags & PF_ACTION) == PA_SIGNAL && w->UserPort->mp_SigTask)
+            Signal(w->UserPort->mp_SigTask, 1UL << w->UserPort->mp_SigBit);
+    }
+    Permit();
+}
+
+/* the window whose size decides that of the gadget being laid out or drawn */
+static struct Window *relative_window(Object *o, Msg msg)
+{
+    struct GadgetInfo *gi;
+
+    if (msg->MethodID == GM_LAYOUT)
+        gi = ((struct gpLayout *)msg)->gpl_GInfo;
+    else if (msg->MethodID == GM_RENDER)
+        gi = ((struct gpRender *)msg)->gpr_GInfo;
+    else
+        return NULL;
+    if (!gi || gi->gi_Requester ||
+        !(((struct Gadget *)o)->Flags & (GFLG_RELRIGHT | GFLG_RELBOTTOM | GFLG_RELWIDTH | GFLG_RELHEIGHT)))
+        return NULL;
+    return gi->gi_Window;
+}
+
+/* the program is about to wait or to look for messages */
+void m68k_late_draw(struct M68KEmuContext *ctx)
+{
+    struct M68KTaskState *ts;
+
+    if (!ctx->num_late_draws || !(ts = m68k_ts_find(ctx, FindTask(NULL))) || ts->msgdepth)
+        return;
+    while (ctx->num_late_draws)
+    {
+        struct Gadget *g, *gad = NULL;
+        struct Window *w;
+        BOOL layout;
+
+        Forbid();
+        ctx->num_late_draws--;
+        g = ctx->late_draws[ctx->num_late_draws].gadget;
+        w = ctx->late_draws[ctx->num_late_draws].window;
+        layout = ctx->late_draws[ctx->num_late_draws].layout;
+        /* the window may be closed and the gadget gone by now */
+        if (native_to_m68k(ctx, w, M68K_SHADOW_WINDOW))
+            for (gad = w->FirstGadget; gad && gad != g; gad = gad->NextGadget)
+                ;
+        Permit();
+        if (!gad)
+            continue;
+        if (layout)
+        {
+            struct gpLayout gpl;
+
+            gpl.MethodID = GM_LAYOUT;
+            gpl.gpl_GInfo = NULL;
+            gpl.gpl_Initial = FALSE;
+            DoGadgetMethodA(gad, w, NULL, (Msg)&gpl);
+        }
+        RefreshGList(gad, w, NULL, 1);
+    }
+}
+
 AROS_UFH3(static IPTR, m68k_class_hook,
     AROS_UFHA(struct Hook *, h, A0),
     AROS_UFHA(Object *, o, A2),
@@ -3095,15 +3337,22 @@ AROS_UFH3(static IPTR, m68k_class_hook,
     ULONG entry = m68k_read32(ctx, rec->m68k + CL_ENTRY), mmsg, mobj, mtags = 0, mstore = 0, r;
     ULONG regs[15] = { 0 };
     struct MethodShadows shadows = { 0 };
+    struct Window *rel;
+    ULONG mrel = 0;
     IPTR input;
+    APTR before;
 
     if (!ts && button_input(rec, o, msg, &input))
         return input;
+    if (!ts && m68k_image_show(ctx, o, msg))
+        return TRUE;
     /* only the program's own tasks run its code; from elsewhere (an input
        handler rendering a gadget) the superclass does the work */
     if (!ts || !entry || ts->msgdepth >= 16 ||
         !(mmsg = M68KEmu_HeapAlloc(ctx, 32, 0)))
     {
+        if (!ts && entry)
+            late_draw_note(ctx, o, msg);
         native_super_list(ctx, rec->native->cl_Super, msg);
         return DoSuperMethodA(rec->native, o, msg);
     }
@@ -3146,7 +3395,13 @@ AROS_UFH3(static IPTR, m68k_class_hook,
     regs[9] = mmsg;                 /* A1 */
     regs[10] = mobj;                /* A2 */
     regs[14] = ctx->m68k_sysbase;   /* A6 */
+    before = m68k_image_before(ctx, o, msg);
+    if ((rel = relative_window(o, msg)) && (mrel = native_to_m68k(ctx, rel, M68K_SHADOW_WINDOW)))
+        m68k_window_box(ctx, mrel, rel, TRUE);
     r = M68KEmu_Call68k(ctx, ts->cur_cpu, entry, regs);
+    if (mrel)
+        m68k_window_box(ctx, mrel, rel, FALSE);
+    m68k_image_after(ctx, o, msg, before);
     ts->msgdepth--;
     method_done(ctx, &shadows);
 

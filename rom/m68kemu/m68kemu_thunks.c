@@ -108,6 +108,8 @@ void *shadow_lookup(struct M68KEmuContext *ctx, ULONG m68k_addr);
 void shadow_remove(struct M68KEmuContext *ctx, ULONG m68k_addr);
 static ULONG setup_window_shadow(struct M68KEmuContext *ctx, struct Window *w);
 ULONG m68k_window_shadow(struct M68KEmuContext *ctx, struct Window *w);
+ULONG m68k_window_shadow_make(struct M68KEmuContext *ctx, struct Window *w);
+void m68k_window_shadow_drop(struct M68KEmuContext *ctx, ULONG mw);
 static void rp_state_out(struct M68KEmuContext *ctx, ULONG mrp, struct RastPort *rp, BOOL font);
 IPTR m68k_NewObjectA(struct M68KEmuContext *ctx, void *cpu);
 IPTR m68k_MakeClass(struct M68KEmuContext *ctx, void *cpu);
@@ -2416,6 +2418,18 @@ void m68k_window_closed(struct M68KEmuContext *ctx, ULONG mw)
     shadow_remove(ctx, mw);
 }
 
+/* a window shown to the program only for a while, before it is open */
+ULONG m68k_window_shadow_make(struct M68KEmuContext *ctx, struct Window *w)
+{
+    return setup_window_shadow(ctx, w);
+}
+
+void m68k_window_shadow_drop(struct M68KEmuContext *ctx, ULONG mw)
+{
+    m68k_window_closed(ctx, mw);
+    M68KEmu_HeapFree(ctx, mw, M68K_SIZEOF_WINDOW_SHADOW);
+}
+
 /* The window's UserPort as an m68k MsgPort; it comes and goes with ModifyIDCMP */
 static void window_userport_sync(struct M68KEmuContext *ctx, ULONG mw, struct Window *w)
 {
@@ -2457,6 +2471,18 @@ static void window_box_out(struct M68KEmuContext *ctx, ULONG mw, struct Window *
     m68k_write16(ctx, mw + M68K_WIN_GZZHEIGHT, (UWORD)w->GZZHeight);
     if (ml && w->WLayer && ml != ctx->clip_layer && shadow_lookup(ctx, ml) == w->WLayer)
         m68k_layer_bounds(ctx, ml, w->WLayer);
+}
+
+/* The box as the program knows it, without what classic_grow() added, or as
+   it is, for a gadget whose size follows the window's */
+void m68k_window_box(struct M68KEmuContext *ctx, ULONG mw, struct Window *w, BOOL real)
+{
+    window_box_out(ctx, mw, w);
+    if (real)
+    {
+        m68k_write16(ctx, mw + M68K_WIN_WIDTH, (UWORD)w->Width);
+        m68k_write16(ctx, mw + M68K_WIN_HEIGHT, (UWORD)w->Height);
+    }
 }
 
 /* 0 when the program's heap has no room: the window stays open then, for
@@ -2717,6 +2743,7 @@ static IPTR thunk_exec_WaitPort(struct M68KEmuContext *ctx, void *cpu)
 {
     ULONG mp = THUNK_A(0);
     m68k_window_flags_in(ctx);
+    m68k_late_draw(ctx);
     if (ctx->trace_calls) bug("[m68kemu] WaitPort: m68k_port=0x%lx\n", (unsigned long)mp);
     struct MsgPort *port = (struct MsgPort *)shadow_lookup(ctx, mp);
     if (ctx->trace_calls) bug("[m68kemu] WaitPort: native=%p\n", port);
@@ -2728,7 +2755,10 @@ static IPTR thunk_exec_WaitPort(struct M68KEmuContext *ctx, void *cpu)
         if (port->mp_SigTask == FindTask(NULL) && port->mp_Flags == PA_SIGNAL)
         {
             while (!ctx->faulted && !m68k_task_removed(ctx) && IsListEmpty(&port->mp_MsgList))
+            {
                 m68k_wait_sigs(ctx, 1UL << port->mp_SigBit);
+                m68k_late_draw(ctx);
+            }
             if (m68k_task_removed(ctx) || IsListEmpty(&port->mp_MsgList))
                 return 0;
             m = (struct Message *)port->mp_MsgList.lh_Head;
@@ -2789,6 +2819,7 @@ static IPTR thunk_exec_GetMsg(struct M68KEmuContext *ctx, void *cpu)
 {
     ULONG mp = THUNK_A(0), mmsg;
     m68k_window_flags_in(ctx);
+    m68k_late_draw(ctx);
     struct MsgPort *port = (struct MsgPort *)shadow_lookup(ctx, mp);
     if (!port)
         return m68k_port_is_68k(ctx, mp) ? m68k_port_getmsg(ctx, mp) : 0;
@@ -2955,6 +2986,7 @@ static IPTR thunk_exec_Wait_m(struct M68KEmuContext *ctx, void *cpu)
     ULONG sigs = THUNK_D(0);
 
     m68k_window_flags_in(ctx);
+    m68k_late_draw(ctx);
     return m68k_wait_sigs(ctx, sigs);
 }
 
@@ -7147,6 +7179,7 @@ static void rp_state_out(struct M68KEmuContext *ctx, ULONG mrp, struct RastPort 
    Only the call that registered the port removes it, even across nested draws. */
 ULONG m68k_method_rp(struct M68KEmuContext *ctx, struct RastPort *rp, ULONG *owned)
 {
+    const struct M68KStructLayout *sl = shadow_find_layout("Screen");
     ULONG mrp, layer = 0, bitmap = 0;
 
     *owned = 0;
@@ -7165,6 +7198,12 @@ ULONG m68k_method_rp(struct M68KEmuContext *ctx, struct RastPort *rp, ULONG *own
             layer = ctx->shadow_map[i].m68k_addr;
         if (p == rp->BitMap)
             bitmap = ctx->shadow_map[i].m68k_addr;
+        /* a window or screen draws into the screen's bitmap: programs ask
+           GetBitMapAttr() for its size (DAPlayer sizes its TmpRas so) */
+        else if (!bitmap && rp->BitMap &&
+                 (type == 5 || (sl && type == sl->shadow_type)) &&
+                 ((struct Screen *)p)->RastPort.BitMap == rp->BitMap)
+            bitmap = ctx->shadow_map[i].m68k_addr + M68K_SCR_BITMAP;
     }
     mrp = M68KEmu_HeapAlloc(ctx, M68K_SIZEOF_RASTPORT, MEMF_CLEAR);
     if (!mrp)
@@ -7670,8 +7709,137 @@ APTR m68k_image_cached(struct M68KEmuContext *ctx, ULONG mi)
     return im;
 }
 
+/* What the program's own image classes drew. Intuition redraws a pressed
+   button in the input task, where the program's code cannot run; there the
+   pixels its class changed the last time are shown instead. */
+struct M68KImageCopy
+{
+    struct M68KImageCopy *next;
+    APTR   image;
+    WORD   w, h;
+    BOOL   selected;
+    ULONG  count;       /* pixels the image changed */
+    ULONG  argb[];      /* alpha 0: left as it was */
+};
+
+#define IMAGE_COPY_MAX 128
+
+static ULONG *image_pixels(struct Image *im, struct impDraw *draw)
+{
+    ULONG *px;
+
+    if (!draw->imp_RPort || im->Width <= 0 || im->Height <= 0 ||
+        im->Width > IMAGE_COPY_MAX || im->Height > IMAGE_COPY_MAX ||
+        !(px = AllocVec(sizeof(struct M68KImageCopy) + im->Width * im->Height * 4, MEMF_ANY)))
+        return NULL;
+    ReadPixelArray(((struct M68KImageCopy *)px)->argb, 0, 0, im->Width * 4, draw->imp_RPort,
+                   im->LeftEdge + draw->imp_Offset.X, im->TopEdge + draw->imp_Offset.Y,
+                   im->Width, im->Height, RECTFMT_ARGB32);
+    return px;
+}
+
+static void image_copies_drop(struct M68KEmuContext *ctx, APTR image, BOOL all)
+{
+    struct M68KImageCopy **p = &ctx->image_copies, *c;
+
+    Forbid();
+    while ((c = *p))
+        if (all || c->image == image)
+        {
+            *p = c->next;
+            FreeVec(c);
+        }
+        else
+            p = &c->next;
+    Permit();
+}
+
+/* before the program's class gets a method */
+APTR m68k_image_before(struct M68KEmuContext *ctx, Object *o, Msg msg)
+{
+    if (msg->MethodID == OM_SET || msg->MethodID == OM_UPDATE)
+        image_copies_drop(ctx, o, FALSE);
+    return msg->MethodID == IM_DRAW ? image_pixels((struct Image *)o, (struct impDraw *)msg) : NULL;
+}
+
+/* after IM_DRAW: keep the changed pixels, unless an earlier copy shows more
+   (this time the image was drawn over itself, or partly covered) */
+void m68k_image_after(struct M68KEmuContext *ctx, Object *o, Msg msg, APTR before)
+{
+    struct Image *im = (struct Image *)o;
+    struct M68KImageCopy *old = before, *c, **p;
+    ULONG n, i;
+
+    if (!before)
+        return;
+    c = (struct M68KImageCopy *)image_pixels(im, (struct impDraw *)msg);
+    if (!c)
+    {
+        FreeVec(before);
+        return;
+    }
+    n = im->Width * im->Height;
+    c->image = o;
+    c->w = im->Width;
+    c->h = im->Height;
+    c->selected = ((struct impDraw *)msg)->imp_State == IDS_SELECTED;
+    c->count = 0;
+    for (i = 0; i < n; i++)
+    {
+        UBYTE *a = (UBYTE *)&c->argb[i], *b = (UBYTE *)&old->argb[i];
+
+        if (a[1] != b[1] || a[2] != b[2] || a[3] != b[3])
+        {
+            a[0] = 255;
+            c->count++;
+        }
+        else
+            c->argb[i] = 0;
+    }
+    FreeVec(before);
+    Forbid();
+    for (p = &ctx->image_copies; (old = *p); p = &old->next)
+        if (old->image == o && old->selected == c->selected)
+            break;
+    if (old && old->w == c->w && old->h == c->h && old->count > c->count)
+        old = c;
+    else
+    {
+        c->next = old ? old->next : NULL;
+        *p = c;
+    }
+    Permit();
+    FreeVec(old);
+}
+
+/* in a task that cannot run the program's code; FALSE: not known */
+BOOL m68k_image_show(struct M68KEmuContext *ctx, Object *o, Msg msg)
+{
+    struct impDraw *draw = (struct impDraw *)msg;
+    struct Image *im = (struct Image *)o;
+    struct M68KImageCopy *c, *best = NULL, *copy = NULL;
+
+    if (msg->MethodID != IM_DRAW || !draw->imp_RPort)
+        return FALSE;
+    Forbid();
+    for (c = ctx->image_copies; c; c = c->next)
+        if (c->image == o && (!best || c->selected == (draw->imp_State == IDS_SELECTED)))
+            best = c;
+    if (best && (copy = AllocVec(sizeof(*copy) + best->w * best->h * 4, MEMF_ANY)))
+        CopyMem(best, copy, sizeof(*copy) + best->w * best->h * 4);
+    Permit();
+    if (!copy)
+        return FALSE;
+    WritePixelArrayAlpha(copy->argb, 0, 0, copy->w * 4, draw->imp_RPort,
+                         im->LeftEdge + draw->imp_Offset.X, im->TopEdge + draw->imp_Offset.Y,
+                         copy->w, copy->h, 0xFFFFFFFF);
+    FreeVec(copy);
+    return TRUE;
+}
+
 void m68k_image_cache_free(struct M68KEmuContext *ctx)
 {
+    image_copies_drop(ctx, NULL, TRUE);
     for (int i = 0; i < 64; i++)
         if (ctx->imgcache[i].native)
             image_free(ctx->imgcache[i].native);
@@ -7836,6 +8004,8 @@ static APTR gadget_render_from_m68k(struct M68KEmuContext *ctx, ULONG mr, BOOL i
 /* an image object is disposed of: no native gadget may keep pointing at it */
 void m68k_image_gone(struct M68KEmuContext *ctx, APTR image)
 {
+    if (image && ctx->image_copies)
+        image_copies_drop(ctx, image, FALSE);
     for (ULONG i = 0; image && i < ctx->num_gadmap; i++)
     {
         struct Gadget *g = (struct Gadget *)ctx->gadmap[i].native;
@@ -11643,6 +11813,8 @@ const struct M68KThunkEntry m68kemu_thunks_utility_manual[] = {
     { 156, m68k_utility_UDivMod32 },
     { 198, m68k_utility_SMult64 },
     { 204, m68k_utility_UMult64 },
+    { 210, m68k_utility_PackStructureTags },
+    { 216, m68k_utility_UnpackStructureTags },
     { 120, thunk_utility_Amiga2Date_m },
     { 126, thunk_utility_Date2Amiga_m },
     { 132, thunk_utility_CheckDate_m },
@@ -12999,6 +13171,31 @@ static struct RastPort *area_rp(struct M68KEmuContext *ctx, ULONG mrp)
     return rp;
 }
 
+#define SHADOW_AREAINFO 40
+#define SHADOW_TMPRAS   41
+
+/* The program freed [start, end): an AreaInfo or TmpRas it had there is gone,
+   and the address may next be a port or anything else. The native twin stays
+   until the program ends, as a native RastPort may still point to it. */
+void m68k_area_twins_freed(struct M68KEmuContext *ctx, ULONG start, ULONG end)
+{
+    UWORD i = 0;
+
+    while (i < ctx->num_shadows)
+    {
+        ULONG a = ctx->shadow_map[i].m68k_addr;
+        UWORD type = ctx->shadow_map[i].type;
+
+        if ((type == SHADOW_AREAINFO || type == SHADOW_TMPRAS) && a >= start && a < end)
+        {
+            ctx->shadow_map[i] = ctx->shadow_map[--ctx->num_shadows];
+            ctx->num_area_twins--;
+        }
+        else
+            i++;
+    }
+}
+
 /* -282: InitArea(A0=areaInfo, A1=buffer, D0=maxVectors) */
 static IPTR thunk_gfx_InitArea_m(struct M68KEmuContext *ctx, void *cpu)
 {
@@ -13010,7 +13207,8 @@ static IPTR thunk_gfx_InitArea_m(struct M68KEmuContext *ctx, void *cpu)
     if (!ai)
     {
         if (!(ai = gfx_own(ctx, sizeof(*ai)))) return 0;
-        shadow_register(ctx, mai, ai, 40);
+        if (shadow_register(ctx, mai, ai, SHADOW_AREAINFO))
+            ctx->num_area_twins++;
     }
     else
         m68k_gfx_disown(ctx, ai->VctrTbl);
@@ -13028,7 +13226,8 @@ static IPTR thunk_gfx_InitTmpRas_m(struct M68KEmuContext *ctx, void *cpu)
     if (!tr)
     {
         if (!(tr = gfx_own(ctx, sizeof(*tr)))) return 0;
-        shadow_register(ctx, mtr, tr, 41);
+        if (shadow_register(ctx, mtr, tr, SHADOW_TMPRAS))
+            ctx->num_area_twins++;
     }
     InitTmpRas(tr, THUNK_PTR(1), THUNK_D(0));
     return mtr;

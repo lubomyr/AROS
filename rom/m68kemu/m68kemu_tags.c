@@ -8,6 +8,7 @@
 #include <aros/debug.h>
 #include <exec/types.h>
 #include <exec/memory.h>
+#include <utility/pack.h>
 #include <utility/tagitem.h>
 #include <string.h>
 
@@ -243,6 +244,83 @@ T(m68k_utility_FilterTagItems)
             n++;
     }
     return n;
+}
+
+/* utility/pack.h: a table is a base tag, then one longword per field with
+   the kind of the field, the tag's distance from the base, a bit number and
+   the offset in the structure. ~0 comes before a new base, 0 ends the table.
+   Table, structure and tag list are all in the program's memory. */
+static LONG pack_structure(struct M68KEmuContext *ctx, void *cpu, BOOL unpack)
+{
+    ULONG pack = M68KEmu_GetA(cpu, 0), table = M68KEmu_GetA(cpu, 1), list = M68KEmu_GetA(cpu, 2);
+    ULONG base, e;
+    LONG count = 0;
+
+    if (!m68k_in_mem(ctx, table, 4))
+        return 0;
+    base = m68k_read32(ctx, table);
+    for (table += 4; m68k_in_mem(ctx, table, 4) && (e = m68k_read32(ctx, table)); table += 4)
+    {
+        ULONG kind = e & PKCTRL_FLIPBIT, ti, data, field = pack + (e & 0x1FFF);
+        ULONG size = (kind & ~PSTF_SIGNED) == PKCTRL_ULONG ? 4 : (kind & ~PSTF_SIGNED) == PKCTRL_UWORD ? 2 : 1;
+        UBYTE bit = 1 << ((e >> 13) & 7);
+
+        if (e == 0xFFFFFFFF)
+        {
+            table += 4;
+            if (!m68k_in_mem(ctx, table, 4))
+                break;
+            base = m68k_read32(ctx, table);
+            continue;
+        }
+        if ((e & (unpack ? PSTF_UNPACK : PSTF_PACK)) ||
+            !(ti = find_item(ctx, base + ((e >> 16) & 0x3FF), list)) || !m68k_in_mem(ctx, field, size))
+            continue;
+        data = m68k_read32(ctx, ti + 4);
+        if (unpack)
+        {
+            ULONG v;
+
+            switch (kind)
+            {
+            case PKCTRL_ULONG:
+            case PKCTRL_LONG:    v = m68k_read32(ctx, field); break;
+            case PKCTRL_UWORD:   v = m68k_read16(ctx, field); break;
+            case PKCTRL_WORD:    v = (ULONG)(LONG)(WORD)m68k_read16(ctx, field); break;
+            case PKCTRL_UBYTE:   v = ctx->mem[field]; break;
+            case PKCTRL_BYTE:    v = (ULONG)(LONG)(BYTE)ctx->mem[field]; break;
+            case PKCTRL_BIT:     v = (ctx->mem[field] & bit) != 0; break;
+            default:             v = (ctx->mem[field] & bit) == 0; break;
+            }
+            if (!m68k_in_mem(ctx, data, 4))
+                continue;
+            m68k_write32(ctx, data, v);
+        }
+        else if (size == 4)
+            m68k_write32(ctx, field, data);
+        else if (size == 2)
+            m68k_write16(ctx, field, (UWORD)data);
+        else if (kind == PKCTRL_UBYTE || kind == PKCTRL_BYTE)
+            ctx->mem[field] = (UBYTE)data;
+        else if (((e & PSTF_EXISTS) || data) == (kind == PKCTRL_BIT))
+            ctx->mem[field] |= bit;
+        else
+            ctx->mem[field] &= ~bit;
+        count++;
+    }
+    return count;
+}
+
+/* -210: PackStructureTags(A0=pack, A1=packTable, A2=tagList) */
+T(m68k_utility_PackStructureTags)
+{
+    return pack_structure(ctx, cpu, FALSE);
+}
+
+/* -216: UnpackStructureTags(A0=pack, A1=packTable, A2=tagList) */
+T(m68k_utility_UnpackStructureTags)
+{
+    return pack_structure(ctx, cpu, TRUE);
 }
 
 /* -102: CallHookPkt(A0=hook, A2=object, A1=paramPacket): a hook in the

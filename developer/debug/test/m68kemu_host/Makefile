@@ -807,6 +807,14 @@ test-rawdofmt-args:
 
 .PHONY: test-rawdofmt-args
 
+# utility.library PackStructureTags() and UnpackStructureTags() from 68k code.
+test: test-structure-tags
+
+test-structure-tags:
+	$(PYTHON) "$(TEST_DIR)/regressions/run_structure_tags.py" --cc "$(CC)"
+
+.PHONY: test-structure-tags
+
 # exec.library calls that preserve all registers, D0 too.
 test: test-exec-preserved-d0
 
