@@ -38,7 +38,7 @@ struct Node { struct Node *ln_Succ, *ln_Pred; UBYTE ln_Type; BYTE ln_Pri; char *
 struct List { struct Node *lh_Head, *lh_Tail, *lh_TailPred; UBYTE lh_Type, l_pad; };
 struct MsgPort { struct Node mp_Node; UBYTE mp_Flags, mp_SigBit; void *mp_SigTask; struct List mp_MsgList; };
 struct Message { struct Node mn_Node; struct MsgPort *mn_ReplyPort; UWORD mn_Length; };
-struct Window { WORD MouseY, MouseX; };
+struct Window { WORD MouseY, MouseX, GZZMouseX, GZZMouseY; };
 struct IntuiMessage
 {
     struct Message ExecMessage; ULONG Class; UWORD Code, Qualifier; APTR IAddress;
@@ -49,7 +49,7 @@ struct Gadget
 {
     struct Gadget *NextGadget;
     UWORD Flags, GadgetType;
-    APTR GadgetRender, SelectRender, SpecialInfo;
+    APTR GadgetRender, SelectRender, GadgetText, SpecialInfo;
 };
 struct PropInfo { UWORD HorizPot, VertPot, HorizBody, VertBody; };
 
@@ -65,7 +65,7 @@ struct M68KEmuContext
     UWORD num_shadows;
     BOOL shadow_full_logged, trace_calls, trace_end, trace_after_msg;
     char program_name[16];
-    struct { ULONG m68k; APTR native; UWORD gt; UWORD flags; ULONG msi; UWORD msi_maxc; } gadmap[M68KEMU_MAX_GADGETS];
+    struct { ULONG m68k; APTR native; UWORD gt; UWORD flags; ULONG msi; UWORD msi_maxc; APTR text; } gadmap[M68KEMU_MAX_GADGETS];
     ULONG num_gadmap, num_menumap;
 };
 
@@ -173,6 +173,11 @@ static BOOL m68k_fh_putmsg(struct M68KEmuContext *ctx, ULONG port, ULONG m) { (v
 static unsigned released_gadgets, released_renders;
 static void image_free(APTR render) { (void)render; released_renders++; }
 static void border_free(APTR render) { (void)render; released_renders++; }
+struct IntuiText { struct IntuiText *NextText; };
+static struct IntuiText *released_text;
+static unsigned released_texts;
+static void free_intuitext_chain(struct IntuiText *text) { released_text = text; released_texts++; }
+static void FreeMem(void *p, ULONG size) { (void)p; (void)size; }
 
 /* Mark released nodes so a stale mapping remains detectable on the next message. */
 static void FreeGadgets(struct Gadget *g)
@@ -232,6 +237,9 @@ static void check_cut_gadget_chain(void)
         ctx.gadmap[i].gt = GENERIC_KIND + 1;
         ctx.num_gadmap++;
     }
+    static struct IntuiText label, body;
+    head.GadgetText = &label;                       /* made by GadTools */
+    tail.GadgetText = ctx.gadmap[1].text = &body;   /* made from the program's */
     ULONG head_addr = ctx.gadmap[0].m68k, tail_addr = ctx.gadmap[1].m68k;
     ULONG other_addr = ctx.gadmap[2].m68k;
     m68k_write32(&ctx, head_addr + M68K_GAD_NEXT, tail_addr);
@@ -243,6 +251,8 @@ static void check_cut_gadget_chain(void)
     thunk_gadtools_FreeGadgets_g(&ctx, NULL);
     CHECK(released_gadgets == 3 && released_renders == 1 && tail.GadgetRender == NULL,
           "native list and its rendered imagery are released across the cut mirror link");
+    CHECK(released_texts == 1 && released_text == &body,
+          "a text copied from the program is released once, a GadTools label is not");
     CHECK(ctx.num_gadmap == 1 && ctx.gadmap[0].native == &other &&
           heap_is_free(head_addr) && heap_is_free(tail_addr) && !heap_is_free(other_addr),
           "only mirrors in the released native list are removed and freed");

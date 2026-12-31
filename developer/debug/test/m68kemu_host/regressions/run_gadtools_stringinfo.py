@@ -52,7 +52,7 @@ def prepare(root, output):
     constants = read_defines(root, headers)
     constants += re.findall(
         r'^[ \t]*#define (?:M68KEMU_MAX_GADGETS|M68K_SIZEOF_GADGET|'
-        r'M68K_GAD_[A-Z]+|M68K_SI_[A-Z]+|M68K_IMSG_IDCMPWINDOW|M68K_WIN_MOUSE[XY]|'
+        r'M68K_GAD_[A-Z]+|M68K_SI_[A-Z]+|M68K_IMSG_IDCMPWINDOW|M68K_WIN_(?:GZZ)?MOUSE[XY]|'
         r'GT_MIRROR_FLAGS)(?=[ (\t])[^\n]*',
         '\n'.join((intern_t, offsets_t, thunks_t)), re.M)
 

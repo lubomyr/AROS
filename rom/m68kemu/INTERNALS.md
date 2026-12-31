@@ -2041,10 +2041,6 @@ longword) honoured with a fallback to any memory; `HUNK_CODE`, `HUNK_DATA`,
 (skipped), `HUNK_END`. Any other block type fails the load with "hunk file: block
 type N is not supported". `ctx->load_lo/load_hi` record the span of the file.
 
-`M68KEmu_AutoOpenLibs()` then scans the heap for the C startup pattern (N zero
-longwords followed by N consecutive `".library"` names, up to 16) and fills the
-slots with fake bases.
-
 ### dos.library Integration
 
 `rom/dos/runcommand.c` and `rom/dos/createnewproc.c` ask

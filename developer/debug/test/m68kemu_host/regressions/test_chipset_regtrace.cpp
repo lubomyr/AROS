@@ -193,7 +193,6 @@ ULONG M68KEmu_SetupLibBase(M68KEmuContext *, UWORD, const char *, UWORD,
 }
 
 ULONG M68KEmu_HeapAlloc(M68KEmuContext *, ULONG, ULONG) { std::abort(); }
-void M68KEmu_AutoOpenLibs(M68KEmuContext *) {}
 ULONG shadow_init_execbase(M68KEmuContext *, ULONG, void *) { return 0; }
 void m68k_low_write_trap(M68KEmuContext *, ULONG, const char *) { std::abort(); }
 BPTR m68k_main_home_borrowed(M68KEmuContext *) { return BNULL; }

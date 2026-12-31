@@ -2898,6 +2898,8 @@ static ULONG imsg_to_m68k(struct M68KEmuContext *ctx, struct IntuiMessage *imsg)
     {
         m68k_write16(ctx, m68k_win + M68K_WIN_MOUSEY, (UWORD)imsg->IDCMPWindow->MouseY);
         m68k_write16(ctx, m68k_win + M68K_WIN_MOUSEX, (UWORD)imsg->IDCMPWindow->MouseX);
+        m68k_write16(ctx, m68k_win + M68K_WIN_GZZMOUSEX, (UWORD)imsg->IDCMPWindow->GZZMouseX);
+        m68k_write16(ctx, m68k_win + M68K_WIN_GZZMOUSEY, (UWORD)imsg->IDCMPWindow->GZZMouseY);
         window_box_out(ctx, m68k_win, imsg->IDCMPWindow);
     }
     /* IAddress (offset 28): a gadget message names the program's own gadget */
@@ -8001,6 +8003,15 @@ static APTR gadget_render_from_m68k(struct M68KEmuContext *ctx, ULONG mr, BOOL i
     return image ? (APTR)image_from_m68k(ctx, mr, 64) : (APTR)border_from_m68k(ctx, mr, 64);
 }
 
+/* a requester's body is one gadget text with an IntuiText for every line */
+static struct IntuiText *gadget_text_from_m68k(struct M68KEmuContext *ctx, ULONG mt)
+{
+    struct IntuiText *it = mt ? AllocMem(sizeof(struct IntuiText), MEMF_CLEAR) : NULL;
+
+    if (it) translate_intuitext(ctx, mt, it, 256);
+    return it;
+}
+
 /* an image object is disposed of: no native gadget may keep pointing at it */
 void m68k_image_gone(struct M68KEmuContext *ctx, APTR image)
 {
@@ -8126,15 +8137,7 @@ static struct Gadget *gadgets_from_m68k(struct M68KEmuContext *ctx, ULONG mg, LO
                         g->GadgetType = (g->GadgetType & ~GTYP_GTYPEMASK) | GTYP_BOOLGADGET;
                 }
             }
-            {
-                ULONG mt = m68k_read32(ctx, mg + M68K_GAD_TEXT);
-                if (mt)
-                {
-                    struct IntuiText *it = AllocMem(sizeof(struct IntuiText), MEMF_CLEAR);
-                    if (it) translate_intuitext(ctx, mt, it, 16);
-                    g->GadgetText = it;
-                }
-            }
+            g->GadgetText = gadget_text_from_m68k(ctx, m68k_read32(ctx, mg + M68K_GAD_TEXT));
             ctx->gadmap[ctx->num_gadmap].m68k = mg;
             ctx->gadmap[ctx->num_gadmap].native = g;
             ctx->gadmap[ctx->num_gadmap].gt = 0;
@@ -8143,6 +8146,7 @@ static struct Gadget *gadgets_from_m68k(struct M68KEmuContext *ctx, ULONG mg, LO
             ctx->gadmap[ctx->num_gadmap].msi_maxc = 0;
             ctx->gadmap[ctx->num_gadmap].msi_buffer = NULL;
             ctx->gadmap[ctx->num_gadmap].msi_undo = NULL;
+            ctx->gadmap[ctx->num_gadmap].text = NULL;
             ctx->num_gadmap++;
             if (ctx->trace_calls)
                 bug("[m68kemu] Gadget %08lx id %u type %04x act %04x flags %04x at %d,%d %dx%d render %p text %p\n",
@@ -8872,6 +8876,33 @@ static void gadgets_readd(struct M68KEmuContext *ctx, struct Window *w, ULONG mg
     }
 }
 
+/* Classic Intuition draws GadTools gadgets from the last to the first, and
+   programs (reqtools) put the background of a window into a last gadget
+   without a size. AROS draws them in list order: move such gadgets to the
+   front, behind the context gadget. Without a size they get no clicks. */
+static void gt_backdrop_first(struct M68KEmuContext *ctx, struct Gadget *head)
+{
+    struct Gadget *prev, *g, *next;
+    UWORD guard = 0;
+
+    if (!(head->GadgetType & GTYP_GADTOOLS) || !(prev = head->NextGadget))
+        return;
+    for (g = prev->NextGadget; g && guard++ < M68KEMU_MAX_GADGETS; g = next)
+    {
+        next = g->NextGadget;
+        if (!g->Width && !g->Height && (g->GadgetRender || g->GadgetText) &&
+            (g->GadgetType & GTYP_GADTOOLS) && (g->GadgetType & GTYP_GTYPEMASK) == GTYP_BOOLGADGET &&
+            !(g->Flags & (GFLG_RELWIDTH | GFLG_RELHEIGHT)) && gadget_m68k(ctx, g))
+        {
+            prev->NextGadget = next;
+            g->NextGadget = head->NextGadget;
+            head->NextGadget = g;
+        }
+        else
+            prev = g;
+    }
+}
+
 /* -438: AddGList(A0=window, A1=gadget, D0=position, D1=numGad, A2=requester) */
 static IPTR thunk_intuition_AddGList_t(struct M68KEmuContext *ctx, void *cpu)
 {
@@ -8880,7 +8911,11 @@ static IPTR thunk_intuition_AddGList_t(struct M68KEmuContext *ctx, void *cpu)
     struct Gadget *g = gt_gadget_native(ctx, THUNK_A(1));
     /* a GadTools list is already linked natively, with gadgets the m68k mirror skips */
     if (g)
+    {
         gt_generic_in(ctx, THUNK_A(1));
+        if (n < 0)
+            gt_backdrop_first(ctx, g);
+    }
     else if (w)
     {
         gadgets_readd(ctx, w, THUNK_A(1), n);
@@ -9997,6 +10032,7 @@ static ULONG gt_mirror(struct M68KEmuContext *ctx, struct Gadget *g, ULONG mprev
     ctx->gadmap[idx].flags = g->Flags;
     ctx->gadmap[idx].msi = 0;
     ctx->gadmap[idx].msi_maxc = 0;
+    ctx->gadmap[idx].text = NULL;
     if ((kind == STRING_KIND || kind == INTEGER_KIND) && g->SpecialInfo)
     {
         struct StringInfo *si = (struct StringInfo *)g->SpecialInfo;
@@ -10226,15 +10262,28 @@ static void gt_generic_in(struct M68KEmuContext *ctx, ULONG mg)
             g->GadgetRender = gadget_render_from_m68k(ctx, m68k_read32(ctx, mg + M68K_GAD_RENDER), (g->Flags & GFLG_GADGIMAGE) != 0);
         if (!g->SelectRender && (g->Flags & GFLG_GADGHIGHBITS) == GFLG_GADGHIMAGE)
             g->SelectRender = gadget_render_from_m68k(ctx, m68k_read32(ctx, mg + M68K_GAD_SELRENDER), (g->Flags & GFLG_GADGIMAGE) != 0);
+        if (!g->GadgetText)
+            g->GadgetText = ctx->gadmap[i].text = gadget_text_from_m68k(ctx, m68k_read32(ctx, mg + M68K_GAD_TEXT));
+        if (ctx->trace_calls)
+            bug("[m68kemu] generic gadget %08lx: %d,%d %dx%d type %04x flags %04x render %p text %p '%s'\n", (unsigned long)mg,
+                g->LeftEdge, g->TopEdge, g->Width, g->Height, g->GadgetType, g->Flags, g->GadgetRender, g->GadgetText,
+                g->GadgetText && g->GadgetText->IText ? (char *)g->GadgetText->IText : "");
     }
 }
 
-static void gt_generic_free(struct Gadget *g)
+/* text: the one made here; GadTools frees the label it made itself */
+static void gt_generic_free(struct Gadget *g, struct IntuiText *text)
 {
     BOOL img = (g->Flags & GFLG_GADGIMAGE) != 0;
     if (g->GadgetRender) { if (img) image_free(g->GadgetRender); else border_free(g->GadgetRender); }
     if (g->SelectRender) { if (img) image_free(g->SelectRender); else border_free(g->SelectRender); }
     g->GadgetRender = g->SelectRender = NULL;
+    if (text)
+    {
+        free_intuitext_chain(text);
+        FreeMem(text, sizeof(struct IntuiText));
+        g->GadgetText = NULL;
+    }
 }
 
 /* -102: GT_FilterIMsg(A1=imsg): the generated thunk re-synced the message
@@ -10344,7 +10393,7 @@ static IPTR thunk_gadtools_FreeGadgets_g(struct M68KEmuContext *ctx, void *cpu)
             if (ctx->gadmap[i].native == item && ctx->gadmap[i].gt)
             {
                 if (ctx->gadmap[i].gt == GENERIC_KIND + 1)
-                    gt_generic_free(item);
+                    gt_generic_free(item, ctx->gadmap[i].text);
                 if (ctx->gadmap[i].msi)
                     M68KEmu_HeapFree(ctx, ctx->gadmap[i].msi,
                                      M68K_SIZEOF_STRINGINFO + gt_strinfo_stride(ctx->gadmap[i].msi_maxc) * 2);

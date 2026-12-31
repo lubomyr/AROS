@@ -486,6 +486,8 @@ void m68k_input_refresh_mouse(struct M68KEmuContext *ctx)
                 active = guest;
             m68k_write16(ctx, guest + M68K_WIN_MOUSEY, (UWORD)win->MouseY);
             m68k_write16(ctx, guest + M68K_WIN_MOUSEX, (UWORD)win->MouseX);
+            m68k_write16(ctx, guest + M68K_WIN_GZZMOUSEX, (UWORD)win->GZZMouseX);
+            m68k_write16(ctx, guest + M68K_WIN_GZZMOUSEY, (UWORD)win->GZZMouseY);
         }
         if (scr && native == scr && (type == M68K_SHADOW_SCREEN || (sl && type == sl->shadow_type)))
         {

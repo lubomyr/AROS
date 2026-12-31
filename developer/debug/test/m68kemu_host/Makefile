@@ -815,6 +815,14 @@ test-structure-tags:
 
 .PHONY: test-structure-tags
 
+# The background of a GadTools window, a last gadget without a size, is drawn first.
+test: test-gadtools-backdrop
+
+test-gadtools-backdrop:
+	$(PYTHON) "$(TEST_DIR)/regressions/run_gadtools_backdrop.py" --cc "$(CC)"
+
+.PHONY: test-gadtools-backdrop
+
 # exec.library calls that preserve all registers, D0 too.
 test: test-exec-preserved-d0
 

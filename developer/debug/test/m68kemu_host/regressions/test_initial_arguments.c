@@ -70,7 +70,6 @@ static unsigned checks,failures,creates,executes,unlocks,messages_enqueued,wb_do
 static unsigned newproc_fail,execbase_fail,caller_stream_closes;
 static struct TagItem captured[32];
 static unsigned captured_count;
-static ULONG auto_argptr,auto_argsize;
 static void check(int ok,const char *name) {
     ++checks;
     if(!ok){if(failures<40)printf("FAIL: %s\n",name);++failures;}
@@ -152,7 +151,6 @@ static void m68k_chipset_settings(struct M68KEmuContext *ctx) {(void)ctx;}
 static void m68k_home_caller_done(struct M68KEmuContext *ctx, BPTR home) {(void)ctx;(void)home;}
 static void UnLock(BPTR dir) {(void)dir;++unlocks;}
 static void m68k_restore_windowptr(struct M68KEmuContext *ctx) {(void)ctx;++restores;}
-static void M68KEmu_AutoOpenLibs(struct M68KEmuContext *ctx) {auto_argptr=ctx->m68k_argptr;auto_argsize=ctx->m68k_argsize;}
 static BPTR CurrentDir(BPTR dir) {(void)dir;return UINT64_C(0x120000010);}
 static BPTR DupLock(BPTR dir) {return dir+4;}
 static void emu_proc_entry(void) {}
@@ -181,7 +179,6 @@ static void reset(struct M68KEmuContext *ctx) {
     parent.pr_CIS=UINT64_C(0x100000010);parent.pr_COS=UINT64_C(0x200000020);parent.pr_CES=UINT64_C(0x300000030);
     other.pr_CIS=UINT64_C(0x400000040);other.pr_COS=UINT64_C(0x500000050);other.pr_CES=UINT64_C(0x600000060);
     creates=executes=unlocks=messages_enqueued=wb_done=restores=newproc_fail=execbase_fail=caller_stream_closes=captured_count=0;
-    auto_argptr=auto_argsize=0;
 }
 static void release(struct M68KEmuContext *ctx) {free(ctx->handles);ctx->handles=NULL;}
 static void expect_stream(struct M68KEmuContext *ctx,ULONG a,BPTR native,const char *label) {
@@ -258,7 +255,6 @@ static void test_arguments(void) {
         check(ctx.m68k_argsize==n&&(n?ptr!=0:ptr==0),"final argument pointer and exact size");
         check(published==ptr,"initial Process publishes argument pointer before startup");
         check(!n||(published&&memcmp(ctx.mem+published,args[i].text,n)==0&&ctx.mem[published+n]==0),"initial Process argument bytes remain intact");
-        check(auto_argptr==ptr&&auto_argsize==n,"auto-open sees published argument context");
         check(m68k_process_of(&ctx,current)==ctx.m68k_proc&&m68k_read32(&ctx,ctx.m68k_proc+204)==ptr,"owner refresh retains initial arguments");
         check(route?(creates==1&&tag_value(NP_Arguments,UINT64_MAX)==(IPTR)(uintptr_t)args[i].text):(!creates&&executes==1),"argument routes and native borrowed pointer retained");
         release(&ctx);

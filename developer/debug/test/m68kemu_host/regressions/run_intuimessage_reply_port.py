@@ -18,7 +18,8 @@ REQUIRED = ('imsg_to_m68k',
 GADGETS = ('gt_gadget_native', 'gadget_m68k', 'gadget_flags_sync', 'gadgets_sync_back',
            'gt_generic_free', 'thunk_gadtools_FreeGadgets_g')
 OPTIONAL = ('imsg_copy_freed', 'gt_strinfo_stride')
-OFFSETS = ('M68K_IMSG_IDCMPWINDOW', 'M68K_WIN_MOUSEY', 'M68K_WIN_MOUSEX')
+OFFSETS = ('M68K_IMSG_IDCMPWINDOW', 'M68K_WIN_MOUSEY', 'M68K_WIN_MOUSEX',
+           'M68K_WIN_GZZMOUSEX', 'M68K_WIN_GZZMOUSEY')
 
 
 def definition(helper, source, name):

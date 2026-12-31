@@ -20,10 +20,12 @@ typedef int BOOL;
 #define M68K_IMSG_IDCMPWINDOW 44
 #define M68K_WIN_MOUSEY 12
 #define M68K_WIN_MOUSEX 14
+#define M68K_WIN_GZZMOUSEX 108
+#define M68K_WIN_GZZMOUSEY 110
 
 struct MsgPort;
 struct Message { struct MsgPort *mn_ReplyPort; };
-struct Window { int MouseY, MouseX; };
+struct Window { int MouseY, MouseX, GZZMouseX, GZZMouseY; };
 struct IntuiMessage {
     struct Message ExecMessage;
     ULONG Class, Seconds, Micros;

@@ -32,7 +32,7 @@ struct M68KEmuContext
         UWORD flags;
         ULONG msi;
         UWORD msi_maxc;
-        void *msi_buffer, *msi_undo;
+        void *msi_buffer, *msi_undo, *text;
     } gadmap[M68KEMU_MAX_GADGETS];
 };
 

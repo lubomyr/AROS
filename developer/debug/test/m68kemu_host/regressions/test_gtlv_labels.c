@@ -51,7 +51,7 @@ struct M68KEmuContext
     UWORD num_shadows;
     struct { ULONG m68k_addr; void *native_ptr; } shadow_map[1];
     ULONG num_gadmap;
-    struct { ULONG m68k; APTR native; UWORD gt; ULONG msi; UWORD msi_maxc; } gadmap[2];
+    struct { ULONG m68k; APTR native; UWORD gt; ULONG msi; UWORD msi_maxc; APTR text; } gadmap[2];
     struct GTLabels *gt_labels;
 };
 
@@ -179,7 +179,8 @@ static unsigned seen_lvo, seen_count, checks, failures;
 static struct TagItem seen[NUM_TAGS];
 static struct Gadget integer_gadget, view;
 
-static void gt_generic_free(struct Gadget *g) { (void)g; abort(); }
+struct IntuiText;
+static void gt_generic_free(struct Gadget *g, struct IntuiText *text) { (void)g; (void)text; abort(); }
 static void M68KEmu_HeapFree(struct M68KEmuContext *ctx, ULONG addr, ULONG size)
 {
     (void)ctx;

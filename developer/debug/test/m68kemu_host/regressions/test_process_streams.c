@@ -192,7 +192,6 @@ static void m68k_chipset_settings(struct M68KEmuContext *ctx) {(void)ctx;}
 static void m68k_home_caller_done(struct M68KEmuContext *ctx, BPTR home) {(void)ctx;(void)home;}
 static void UnLock(BPTR dir) {(void)dir;++unlocks;}
 static void m68k_restore_windowptr(struct M68KEmuContext *ctx) {(void)ctx;++restores;}
-static void M68KEmu_AutoOpenLibs(struct M68KEmuContext *ctx) {(void)ctx;}
 static BPTR CurrentDir(BPTR dir) {(void)dir;return UINT64_C(0x120000010);}
 static BPTR DupLock(BPTR dir) {return dir+4;}
 static void emu_proc_entry(void) {}

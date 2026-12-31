@@ -84,9 +84,6 @@ static LONG setup_and_execute(struct M68KEmuContext *ctx, ULONG entry,
     /* Init ExecBase shadow data fields */
     shadow_init_execbase(ctx, m68k_sysbase, SysBase);
 
-    /* Auto-open libraries referenced by C startup tables */
-    M68KEmu_AutoOpenLibs(ctx);
-
     /* Store the remaining entry-point state; M68KEmu_Execute sets
        registers from this context after reset. */
     ctx->entry_point  = entry;

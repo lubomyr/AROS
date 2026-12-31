@@ -339,11 +339,33 @@ static ULONG new_object_out(struct M68KEmuContext *ctx, Object *o)
 }
 
 /* the native image object an address in the program stands for, or NULL */
-APTR m68k_image_object(struct M68KEmuContext *ctx, ULONG mi)
+static struct Image *image_object(struct M68KEmuContext *ctx, ULONG mi)
 {
     Object *o = (Object *)shadow_typed(ctx, mi, SHADOW_BOBJ);
 
-    return o && is_image_class(OCLASS(o)) ? (APTR)o : NULL;
+    return o && is_image_class(OCLASS(o)) ? (struct Image *)o : NULL;
+}
+
+APTR m68k_image_object(struct M68KEmuContext *ctx, ULONG mi)
+{
+    struct Image *first = image_object(ctx, mi), *im, *next;
+    UWORD guard = 64;
+
+    /* a program links image objects by writing NextImage itself */
+    for (im = first; im && guard--; im = next)
+    {
+        mi = m68k_read32(ctx, mi + 16);
+        next = mi ? image_object(ctx, mi) : NULL;
+        if (next && next != first)
+            im->NextImage = next;
+        else
+        {
+            if (im->NextImage && native_to_m68k(ctx, im->NextImage, SHADOW_BOBJ))
+                im->NextImage = NULL;
+            next = NULL;
+        }
+    }
+    return first;
 }
 
 static void sync_gadget(struct M68KEmuContext *ctx, ULONG mo, Object *o)

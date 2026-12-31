@@ -37,7 +37,7 @@ typedef int       BOOL;
 struct TagItem { ULONG ti_Tag; IPTR ti_Data; };
 struct TextAttr { STRPTR ta_Name; UWORD ta_YSize; UBYTE ta_Style; UBYTE ta_Flags; };
 struct TextFont { int unused; };
-struct Window { WORD MouseY, MouseX; };
+struct Window { WORD MouseY, MouseX, GZZMouseX, GZZMouseY; };
 struct Requester { int unused; };
 struct MsgPort;
 struct Message { struct MsgPort *mn_ReplyPort; };
@@ -179,6 +179,9 @@ static BOOL textattr_in(struct M68KEmuContext *ctx, ULONG a, struct TextAttr *ta
 { (void)ctx; (void)a; (void)ta; return FALSE; }
 static void image_free(APTR render) { (void)render; abort(); }
 static void border_free(APTR render) { (void)render; abort(); }
+struct IntuiText { struct IntuiText *NextText; };
+static void free_intuitext_chain(struct IntuiText *text) { (void)text; abort(); }
+static void FreeMem(void *p, ULONG size) { (void)p; (void)size; abort(); }
 
 static const struct M68KStructLayout *shadow_find_layout(const char *name)
 {

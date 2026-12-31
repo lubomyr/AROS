@@ -258,15 +258,6 @@ Programs reading these fields from m68k space will see stale values. See
 After the task waiting in `DoIO` or `WaitIO` is removed, the program
 cannot rely on the request fields to tell when native access has ended.
 
-### C Startup Library Auto-Open
-
-Classic Amiga C compilers (SAS/C, Lattice, Aztec, DICE) embed a table of
-library base pointer slots followed by library name strings in the binary.
-`M68KEmu_AutoOpenLibs()` scans containment memory after hunk loading for this
-pattern and pre-fills the base pointer slots with fake library bases, enabling
-multi-hunk C programs to find their libraries without executing the startup
-code's OpenLibrary loop.
-
 ### Shadow Struct System
 
 The central challenge: m68k structs have different field offsets and sizes than
@@ -350,12 +341,11 @@ This makes m68k binary execution fully transparent: no special commands needed.
 3. Hunk segments are loaded into containment memory (with relocations applied)
 4. exec.library and dos.library fake bases are set up with A-line trap jump tables
 5. ExecBase shadow is initialized at address 4
-6. `AutoOpenLibs` scans for C startup library tables and pre-fills them
-7. Sentinel address (`0x00DEAD00`) is pushed as return address
-8. After root CPU selection, AttnFlags is set once (0x007F with the active FPU
+6. Sentinel address (`0x00DEAD00`) is pushed as return address
+7. After root CPU selection, AttnFlags is set once (0x007F with the active FPU
    profile, 0x000F otherwise). Moira CPU starts executing at the entry point in M68LC040 mode
-9. Library calls trigger A-line traps → thunk dispatch → native AROS calls
-10. When the program does RTS to the sentinel, execution stops
+8. Library calls trigger A-line traps → thunk dispatch → native AROS calls
+9. When the program does RTS to the sentinel, execution stops
 11. Context is destroyed, exit code returned to AROS
 
 ## Supported Libraries
