@@ -59,7 +59,9 @@ struct HJState
     struct HJBlock *block;      /* 152: the block that runs, kept by the code generator */
     uint32_t epoch;             /* 160: the domain's, or 0 once it changed: look up in C */
     uint32_t unused;
-    UBYTE pages[];              /* 168: M68KJIT_PAGE_* of each 4 KiB guest page */
+    void *fpu_ops;              /* 168: runs FP instructions, see struct HJGlue */
+    struct M68KEngCPU *owner;   /* 176 */
+    UBYTE pages[];              /* 184: M68KJIT_PAGE_* of each 4 KiB guest page */
 };
 
 #define ST_PC     64
@@ -77,7 +79,9 @@ struct HJState
 #define ST_CHAIN 144
 #define ST_BLOCK 152
 #define ST_EPOCH 160
-#define ST_PAGES 168
+#define ST_FPU_OPS 168
+#define ST_OWNER 176
+#define ST_PAGES 184
 
 #if UINTPTR_MAX == 0xFFFFFFFFFFFFFFFFu
 _Static_assert(offsetof(struct HJState, pc) == ST_PC, "state layout");
@@ -95,6 +99,8 @@ _Static_assert(offsetof(struct HJState, saved) == ST_SAVED, "state layout");
 _Static_assert(offsetof(struct HJState, chain) == ST_CHAIN, "state layout");
 _Static_assert(offsetof(struct HJState, block) == ST_BLOCK, "state layout");
 _Static_assert(offsetof(struct HJState, epoch) == ST_EPOCH, "state layout");
+_Static_assert(offsetof(struct HJState, fpu_ops) == ST_FPU_OPS, "state layout");
+_Static_assert(offsetof(struct HJState, owner) == ST_OWNER, "state layout");
 _Static_assert(offsetof(struct HJState, pages) == ST_PAGES, "state layout");
 #endif
 
@@ -188,12 +194,36 @@ enum
     K_BCC, K_BSR, K_DBCC, K_JSR, K_JMP, K_RTS, K_RTR, K_RTD,
     K_MOVEM,
     K_MOVEFROMSR, K_MOVEFROMCCR, K_MOVETOCCR, K_MOVETOSR, K_LOGICSR,
+    K_FPU,      /* an FP instruction for the state's fpu_ops: struct MJFPUOp */
+    K_FBCC,     /* FBcc.W FBcc.L, with the predicate in cond */
     K_LINEA, K_FAULT
 };
 enum { OP_ADD, OP_SUB, OP_AND, OP_OR, OP_EOR, OP_CMP };
 enum { SH_LSL, SH_LSR, SH_ASR, SH_ASL, SH_ROL, SH_ROR, SH_ROXL, SH_ROXR };
 enum { BIT_TST, BIT_CHG, BIT_CLR, BIT_SET };
 enum { BF_TST, BF_EXTU, BF_CHG, BF_EXTS, BF_CLR, BF_FFO, BF_SET, BF_INS };
+
+/* An FP instruction as the core runs it from a block (hjb_fpu). The code
+   generator copies it beside the code of the block and passes its address. */
+enum { MJ_FPU_FROM_REG, MJ_FPU_FROM_IMM, MJ_FPU_FROM_EA };
+
+struct MJFPUOp
+{
+    uint32_t pc, next;
+    uint16_t opcode, extension;
+    uint8_t op;                     /* what the short way does, 0: nothing */
+    uint8_t source, format, fp;     /* format: the source register for FROM_REG */
+    uint8_t size, stride, precision;
+    uint8_t can_yield;              /* the block has an exit behind it */
+    union
+    {
+        struct HJEA ea;
+        struct { uint64_t sig; uint16_t se; } imm;
+    } u;
+};
+
+/* The truth of each FP predicate, indexed by N:Z:NAN */
+extern const uint8_t mj_fpu_truth[16];
 
 /* A decoded instruction. src and dst give register numbers as the
    instruction does (0-7 of Dn or An by the mode), but K_EXG gives both as
@@ -207,6 +237,7 @@ struct HJInsn
     struct HJEA src, dst;
     const char *why;                /* K_FAULT */
     uint32_t bad_at;                /* "fetch outside guest memory": the word */
+    struct MJFPUOp fpu;             /* K_FPU */
 };
 
 /* The instructions that end a block. */
@@ -214,7 +245,7 @@ static inline int is_terminator(int kind)
 {
     return kind == K_BCC || kind == K_BSR || kind == K_DBCC || kind == K_JSR ||
            kind == K_JMP || kind == K_RTS || kind == K_RTR || kind == K_RTD ||
-           kind == K_LINEA || kind == K_FAULT;
+           kind == K_LINEA || kind == K_FAULT || kind == K_FBCC;
 }
 
 /* An address register's step for (An)+ and -(An): A7 keeps word alignment. */
@@ -279,6 +310,8 @@ static inline int insn_writes_mem(const struct HJInsn *in)
         return 1;
     case K_MOVEP:
         return in->op != 0;
+    case K_FPU:
+        return 1;   /* the core may also stop at a load or an operation */
     case K_MOVEM:
         return in->count == 0 && in->mask != 0;
     default:
@@ -357,6 +390,11 @@ static inline int insn_need_stub_flags(int yf, unsigned need)
 struct HJGlue
 {
     uintptr_t enter, exit, lookup, budget, slow[SLOW_KINDS];
+    /* With hjb_fpu: where a block passes a row of FP instructions to
+       uint32_t fpu_ops(struct HJState *, const struct MJFPUOp *, uint32_t n)
+       with the guest registers and flags in the state. It returns 0 when
+       all ran, else an HJ_EXIT_* reason to leave with at the state's pc. */
+    uintptr_t fpu;
 };
 
 /* 1 when the code it generates can run here: its processor, and a platform
@@ -371,6 +409,9 @@ extern const char hjb_engine_name[];
    left, and leaves the rest there on exit. 0: every block returns to the
    run loop, and slice_budget stays 1. */
 extern const int hjb_chains;
+/* 1 when blocks can hold FP instructions, K_FPU and K_FBCC. 0: the run loop
+   executes each one between blocks. */
+extern const int hjb_fpu;
 /* The bytes of its state for translating one block, which the core
    allocates (zeroed) once per domain and hands back to hjb_block(). */
 size_t hjb_trans_bytes(void);

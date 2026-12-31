@@ -225,7 +225,8 @@ static void t_fpu_delivery_out(void)
 
         dlv_out_prepare(&m, t, 0);
         dlv_run(&m, t->code, 2, 1, &e, sizeof(e));
-        CHECK(e.x.reason == M68KENG_STOP_BUDGET && e.x.retired == 1);
+        /* a block with the instruction goes on to the A-line word */
+        CHECK((e.x.reason == M68KENG_STOP_BUDGET || ended(&e.x)) && e.x.retired == 1);
         masked = dlv_out_value(&m, t);
         CHECK(masked == t->stored);
 
@@ -802,7 +803,8 @@ static void t_fpu_delivery_no_cap(void)
     want.fpcr = 0;
     CHECK(ops->fpu_set_state(m.c, &want) == M68KENG_OK);
     dlv_run(&m, fdiv, 2, 1, &e, sizeof(e));
-    CHECK(e.x.reason == M68KENG_STOP_BUDGET && e.x.retired == 1);
+    /* a block with the instruction goes on to the A-line word */
+    CHECK((e.x.reason == M68KENG_STOP_BUDGET || ended(&e.x)) && e.x.retired == 1);
     m_close(&m);
 }
 

@@ -59,6 +59,11 @@ struct M68KEngDomain
        exception after its effects. Without it run() declines such an
        instruction before any effect, as the prefetched step does. */
     int fpu_traps;
+    /* Blocks hold FP instructions, if the code generator can do that
+       (hjb_fpu). Clear in domains where only the host tests enable the
+       FPU: they check the instructions one by one, as run() executes
+       those it cannot leave to a block. */
+    int fpu_blocks;
     /* M68KENG_CAP_FPU_EXC: an enabled exception of a move out is reported
        after its store, in run() and in the step; one of a register
        destination is held and reported at the next FP instruction. */

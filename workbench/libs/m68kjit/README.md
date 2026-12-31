@@ -84,7 +84,19 @@ The base profile is for one processor, in supervisor mode with the interrupt
 stack, the mode `m68kemu.library` gives every CPU. It has no MMU and no
 interrupts of its own. A domain created with the FPU profile also executes
 the MC68040 FPU instructions in software (`rom/m68kemu/ENGINE.md`,
-section 2), outside translated blocks.
+section 2).
+
+A code generator with `hjb_fpu` (AArch64) keeps FPU instructions inside
+its blocks. A row of them becomes one call of `mj_fpu_ops()`, `FBcc` is
+translated. That function has short ways for moves, `FADD`, `FSUB`,
+`FMUL`, `FDIV`, `FSQRT`, `FCMP`, `FTST`, `FABS`, `FNEG`, `FINT`,
+`FINTRZ`, their single and double forms and `FMOVEM` of FP registers, on
+zeros and normalized numbers in guest memory. They use integer
+arithmetic with the full extended precision and give the same bits,
+status and addresses as the general code, which takes everything else.
+With the other code generators, for the instructions no block can hold,
+and while FPCR enables an exception or one is held, the run loop executes
+each FPU instruction between blocks.
 
 The software service also covers `FSCALE`, `FGETEXP`, `FGETMAN`, `FMOD`
 and `FREM` with integer arithmetic. `FGETEXP` and `FGETMAN` return exact

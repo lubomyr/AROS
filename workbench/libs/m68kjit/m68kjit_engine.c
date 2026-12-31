@@ -173,6 +173,7 @@ static LONG mj_domain_create(const struct M68KEngHost *host, APTR host_domain,
     dom->host = host;
     dom->host_domain = host_domain;
     dom->fpu_enabled = (required_caps & M68KENG_CAP_FPU) != 0;
+    dom->fpu_blocks = dom->fpu_enabled && hjb_fpu;
     dom->fpu_exc = (required_caps & M68KENG_CAP_FPU_EXC) != 0;
     dom->map = map;
     dom->base = map->base;

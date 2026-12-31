@@ -25,6 +25,7 @@
 
 const char hjb_engine_name[] = "m68kjit 1.0 (AArch64 translator)";
 const int hjb_chains = 1;
+const int hjb_fpu = 1;
 
 /* ------------------------------------------------------------------
    A64 encodings. Register 31 is SP or ZR as each form defines it.
@@ -228,6 +229,10 @@ static uint32_t a64_tbz(int nz, int rt, int bit, int32_t words)
     return (uint32_t)(bit >> 5) << 31 | 0x36000000u | (uint32_t)nz << 24 |
            (uint32_t)(bit & 31) << 19 | (((uint32_t)words & 0x3FFFu) << 5) | (uint32_t)rt;
 }
+static uint32_t a64_adr(int rd, int32_t words)
+{
+    return 0x10000000u | ((uint32_t)words & 0x7FFFFu) << 5 | (uint32_t)rd;
+}
 static uint32_t a64_br(int rn) { return 0xD61F0000u | (uint32_t)rn << 5; }
 static uint32_t a64_blr(int rn) { return 0xD63F0000u | (uint32_t)rn << 5; }
 #define A64_RET 0xD65F03C0u
@@ -387,6 +392,9 @@ struct HJTrans
     unsigned nstub;
     int library_mode;
     uint8_t can_yield;
+    uintptr_t g_fpu;
+    struct { unsigned at, first, n; } fpu[HJ_MAX_INSNS];    /* emit_fpu() */
+    unsigned nfpu;
 };
 
 
@@ -454,6 +462,85 @@ static void emit_exit_reason(struct HJTrans *t, uint32_t pc, int reason)
     emit_mov32(&t->e, R_ADDR, pc);
     emit_mov32(&t->e, R_VAL, (uint32_t)reason);
     emit_glue_jump(t, t->g_exit);
+}
+
+/* A row of n FP instructions from in[first]. The core runs them; their
+   descriptions follow the code of the block, see emit_fpu_ops(). */
+static void emit_fpu(struct HJTrans *t, unsigned first, unsigned n)
+{
+    struct HJEmit *e = &t->e;
+
+    t->fpu[t->nfpu].at = e->n;
+    t->fpu[t->nfpu].first = first;
+    t->fpu[t->nfpu++].n = n;
+    put(e, a64_adr(R_ADDR, 0));
+    emit_mov32(e, R_VAL, n);
+    put(e, a64_bl(words_to(e, t->g_fpu)));
+}
+
+static void emit_fpu_ops(struct HJTrans *t, const struct HJInsn *in, unsigned count)
+{
+    struct HJEmit *e = &t->e;
+
+    _Static_assert(sizeof(struct MJFPUOp) == 40, "FP instruction layout");
+    for (unsigned i = 0; i < t->nfpu; i++)
+    {
+        unsigned at = t->fpu[i].at;
+
+        /* blocks start aligned to 16 bytes */
+        if (e->n & 1)
+            put(e, 0);
+        patch(e, at, e->n);
+        for (unsigned k = t->fpu[i].first; k < t->fpu[i].first + t->fpu[i].n; k++)
+        {
+            struct MJFPUOp op = in[k].fpu;
+            uint32_t words[sizeof(op) / 4];
+
+            op.can_yield = (uint8_t)(k + 1 < count && in[k + 1].kind != K_LINEA && in[k + 1].kind != K_FAULT);
+            memcpy(words, &op, sizeof(op));
+            for (unsigned w = 0; w < sizeof(op) / 4; w++)
+                put(e, words[w]);
+        }
+    }
+}
+
+/* FBcc on the condition codes in FPSR. The run loop takes it while the FPU
+   is in its reset state or holds an exception, and a signaling predicate
+   on a NaN, which sets BSUN. */
+static void emit_fbcc(struct HJTrans *t, const struct HJInsn *in)
+{
+    struct HJEmit *e = &t->e;
+    unsigned held, nan = HJ_NO_BRANCH, over, no;
+
+    _Static_assert(offsetof(struct M68KEngCPU, fpu_pending) == offsetof(struct M68KEngCPU, fpu_live) + 4 &&
+                   offsetof(struct M68KEngCPU, fpu_live) <= 252, "CPU layout");
+    put(e, a64_ldst_uimm(3, 1, R_F2, R_STATE, ST_OWNER));
+    put(e, a64_ldstp(0, 1, 2, R_VAL, R_SCR, R_F2, offsetof(struct M68KEngCPU, fpu_live)));
+    put(e, a64_ldst_uimm(2, 1, R_F1, R_F2, offsetof(struct M68KEngCPU, fpu.fpsr)));
+    put(e, a64_logic_const(2, R_VAL, R_VAL, 1));
+    put(e, a64_logic_reg(0, 1, 0, R_VAL, R_VAL, R_SCR, 0, 0));
+    held = e->n;
+    put(e, a64_cbz(0, 1, R_VAL, 0));
+    if (in->cond & 16)
+    {
+        nan = e->n;
+        put(e, a64_tbz(1, R_F1, 24, 0));
+    }
+    put(e, a64_ubfx(R_VAL, R_F1, 26, 2));
+    put(e, a64_ubfx(R_F1, R_F1, 24, 1));
+    put(e, a64_logic_reg(0, 1, 0, R_F1, R_F1, R_VAL, 0, 1));
+    emit_mov32(e, R_VAL, mj_fpu_truth[in->cond & 15]);
+    put(e, a64_shiftv(0, 1, R_VAL, R_VAL, R_F1));
+    no = e->n;
+    put(e, a64_tbz(0, R_VAL, 0, 0));
+    emit_exit_to(t, in->target);
+    patch(e, no, e->n);
+    emit_exit_to(t, in->next);
+    over = e->n;
+    patch(e, held, over);
+    if (nan != HJ_NO_BRANCH)
+        patch(e, nan, over);
+    emit_exit_reason(t, in->pc, HJ_EXIT_FAULT);
 }
 
 static struct HJStub *new_stub(struct HJTrans *t)
@@ -2291,6 +2378,9 @@ static void emit_insn(struct HJTrans *t, const struct HJInsn *in)
         put(e, a64_mov(R_ADDR, R_VAL));
         emit_chain(t);
         break;
+    case K_FBCC:
+        emit_fbcc(t, in);
+        break;
     case K_LINEA:
         emit_exit_reason(t, in->pc, HJ_EXIT_LINEA);
         break;
@@ -2384,6 +2474,27 @@ static void emit_glue(struct HJGlue *g, struct HJEmit *e)
     put(e, a64_mov(R_ADDR, R_F2));   /* the PC of the access the host stopped */
     emit_mov32(e, R_VAL, HJ_EXIT_ABORT);
     put(e, a64_b(words_to(e, g->exit)));
+
+    /* FP instructions: x16 their descriptions, w17 how many */
+    g->fpu = e->origin + 4u * e->n;
+    put(e, a64_ldstp(1, 0, 3, 29, 30, SP, -32));
+    put(e, a64_addsub_imm(1, 0, 0, 29, SP, 0, 0));
+    glue_regs(e, 0);
+    put(e, a64_ldst_uimm(2, 0, R_FLAGS, R_STATE, ST_FLAGS));
+    put(e, a64_mov64(0, R_STATE));
+    put(e, a64_mov64(1, R_ADDR));
+    put(e, a64_mov(2, R_VAL));
+    put(e, a64_ldst_uimm(3, 1, R_ADDR, R_STATE, ST_FPU_OPS));
+    put(e, a64_blr(R_ADDR));
+    put(e, a64_mov(R_VAL, 0));
+    glue_regs(e, 1);
+    put(e, a64_ldst_uimm(2, 1, R_LIMIT, R_STATE, ST_LIMIT));
+    put(e, a64_ldstp(1, 1, 1, 29, 30, SP, 32));
+    put(e, a64_cbz(0, 1, R_VAL, 2));
+    put(e, A64_RET);
+    put(e, a64_ldst_uimm(2, 1, R_ADDR, R_STATE, ST_PC));
+    put(e, a64_b(words_to(e, g->exit)));
+
     for (i = 0; i < SLOW_KINDS; i++)
     {
         g->slow[i] = e->origin + 4u * e->n;
@@ -2432,6 +2543,8 @@ size_t hjb_block(void *trans, const struct HJGlue *g, const struct HJInsn *in, u
     t->g_exit = g->exit;
     t->g_lookup = g->lookup;
     t->g_budget = g->budget;
+    t->g_fpu = g->fpu;
+    t->nfpu = 0;
     memcpy(t->g_slow, g->slow, sizeof(t->g_slow));
     t->library_mode = 1;
     t->start = start;
@@ -2439,6 +2552,15 @@ size_t hjb_block(void *trans, const struct HJGlue *g, const struct HJInsn *in, u
     t->nstub = 0;
     for (i = 0; i < n; i++)
     {
+        if (in[i].kind == K_FPU)
+        {
+            unsigned first = i;
+
+            while (i + 1 < n && in[i + 1].kind == K_FPU)
+                i++;
+            emit_fpu(t, first, i + 1 - first);
+            continue;
+        }
         t->can_yield = (uint8_t)(i + 1 < n && in[i + 1].kind != K_LINEA &&
                                  in[i + 1].kind != K_FAULT);
         emit_insn(t, &in[i]);
@@ -2446,6 +2568,7 @@ size_t hjb_block(void *trans, const struct HJGlue *g, const struct HJInsn *in, u
     if (!is_terminator(in[n - 1].kind))
         emit_exit_to(t, in[n - 1].next);
     emit_stubs(t);
+    emit_fpu_ops(t, in, n);
     return t->e.bad ? 0 : 4u * t->e.n;
 }
 
@@ -2610,6 +2733,7 @@ int hjb_encoder_self_test(char *message, unsigned long size)
         { 0x360800b5, a64_tbz(0, 21, 1, 5), "tbz w21, #1, .+20" },
         { 0x3707ffda, a64_tbz(1, 26, 0, -2), "tbnz w26, #0, .-8" },
         { 0x37180035, a64_tbz(1, 21, 3, 1), "tbnz w21, #3, .+4" },
+        { 0x10000110, a64_adr(16, 8), "adr x16, .+32" },
         { 0xd61f0220, a64_br(17), "br x17" },
         { 0xd63f0200, a64_blr(16), "blr x16" },
         { 0xd65f03c0, A64_RET, "ret" },

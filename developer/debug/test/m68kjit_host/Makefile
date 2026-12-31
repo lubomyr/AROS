@@ -53,7 +53,7 @@ vpath %.c $(ENGINE) .
 
 .PHONY: check-sweep
 .PHONY: all check check-fpu-fmove check-fpu-round check-fpu-arith check-fpu-muldiv check-fpu-cond \
-        check-fpu-fmovem check-fpu-misc check-fpu-trans check-fpu-trig check-fpu-exc clean
+        check-fpu-fmovem check-fpu-misc check-fpu-trans check-fpu-trig check-fpu-exc check-fpu-blocks clean
 
 all: $(BUILD)/asan/m68kjit_host_tests $(BUILD)/o2/m68kjit_host_tests $(BUILD)/o2/m68kjit_moira_compare
 
@@ -78,7 +78,7 @@ $(BUILD)/asan/m68kjit_translate.o $(BUILD)/o2/m68kjit_translate.o: \
 
 $(BUILD)/asan/m68kjit_host_tests.o $(BUILD)/o2/m68kjit_host_tests.o: \
     regressions/test_fpu_fmove.c regressions/test_fpu_round.c regressions/test_fpu_arith.c \
-    regressions/test_fpu_cond.c regressions/test_fpu_fmovem.c regressions/test_fpu_misc.c regressions/test_fpu_exc.c \
+    regressions/test_fpu_cond.c regressions/test_fpu_fmovem.c regressions/test_fpu_misc.c regressions/test_fpu_exc.c regressions/test_fpu_blocks.c \
     regressions/test_fpu_delivery.c regressions/test_fpu_trans.c regressions/test_fpu_trig.c
 
 $(BUILD)/o2/m68kjit_moira_compare.o: m68kjit_moira_compare.cpp $(HEADERS)
@@ -95,7 +95,7 @@ $(BUILD)/o2/m68kjit_moira_compare: $(ENGINE_NAMES:%=$(BUILD)/o2/%.o) $(BUILD)/o2
 	$(CXX) -o $@ $^
 
 check: all check-fpu-round check-fpu-arith check-fpu-muldiv check-fpu-cond check-fpu-fmovem \
-       check-fpu-misc check-fpu-trans check-fpu-trig check-fpu-exc
+       check-fpu-misc check-fpu-trans check-fpu-trig check-fpu-exc check-fpu-blocks
 	ASAN_OPTIONS=halt_on_error=1:abort_on_error=0:detect_leaks=0 \
 	UBSAN_OPTIONS=halt_on_error=1:print_stacktrace=1 \
 	$(BUILD)/asan/m68kjit_host_tests
@@ -201,6 +201,12 @@ check-fpu-exc: $(BUILD)/asan/m68kjit_host_tests $(BUILD)/o2/m68kjit_host_tests
 	UBSAN_OPTIONS=halt_on_error=1:print_stacktrace=1 \
 	$(BUILD)/asan/m68kjit_host_tests --fpu-exc
 	$(BUILD)/o2/m68kjit_host_tests --fpu-exc
+
+check-fpu-blocks: $(BUILD)/asan/m68kjit_host_tests $(BUILD)/o2/m68kjit_host_tests
+	ASAN_OPTIONS=halt_on_error=1:abort_on_error=0:detect_leaks=0 \
+	UBSAN_OPTIONS=halt_on_error=1:print_stacktrace=1 \
+	$(BUILD)/asan/m68kjit_host_tests --fpu-blocks
+	$(BUILD)/o2/m68kjit_host_tests --fpu-blocks
 
 clean:
 	rm -rf $(BUILD)

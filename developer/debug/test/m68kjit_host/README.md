@@ -139,6 +139,15 @@ The `fpu-delivery-*` groups cover negotiation, move-out and held reports
 through `run()` and `fpu_step()`, old or short records and retries, per-CPU
 state, opcode-only delivery and the frame FSAVE sees after RTE.
 
+## FPU instructions in blocks
+
+`make check-fpu-blocks` runs random programs of FPU and integer
+instructions in a domain with the FPU, where the code generator can keep
+them in its blocks, and in a BASE domain with the private seam, where
+`run()` executes each one with the code that the vector checks above
+cover. Registers, FPSR, FPIAR, memory and the exit must agree. A number
+after `--fpu-blocks` starts another series of programs.
+
 ## What is checked
 
 A stub host owns the 68k memory (1 MiB in most groups, 16 or

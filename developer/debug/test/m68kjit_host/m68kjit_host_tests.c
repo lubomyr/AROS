@@ -4884,6 +4884,7 @@ static void t_div_host_read(void)
 #include "regressions/test_fpu_fmovem.c"
 #include "regressions/test_fpu_exc.c"
 #include "regressions/test_fpu_delivery.c"
+#include "regressions/test_fpu_blocks.c"
 #include "regressions/test_fpu_misc.c"
 #include "regressions/test_fpu_trans.c"
 #include "regressions/test_fpu_trig.c"
@@ -5021,6 +5022,15 @@ int main(int argc, char **argv)
         group("fpu-delivery-held-short-exit", t_fpu_delivery_held_short_exit);
         group("fpu-delivery-rte-fsave", t_fpu_delivery_rte_fsave);
         printf("m68kjit FPU exceptions: %u checks, %u failed\n", checks, failures);
+        return failures ? 1 : 0;
+    }
+    if ((argc == 2 || argc == 3) && strcmp(argv[1], "--fpu-blocks") == 0)
+    {
+        if (argc == 3)      /* other programs than usual */
+            fbl_seed = strtoull(argv[2], NULL, 0) | 1;
+        group("fpu-blocks-random", t_fpu_blocks_random);
+        group("fpu-blocks-patch", t_fpu_blocks_patch);
+        printf("m68kjit FPU in blocks: %u checks, %u failed\n", checks, failures);
         return failures ? 1 : 0;
     }
     group("discovery", t_discovery);                 /* 1 */

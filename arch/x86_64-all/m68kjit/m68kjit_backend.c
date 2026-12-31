@@ -30,6 +30,7 @@
 
 const char hjb_engine_name[] = "m68kjit 1.0 (x86_64 translator)";
 const int hjb_chains = 0;
+const int hjb_fpu = 0;
 
 /* ------------------------------------------------------------------
    Host registers
@@ -1025,7 +1026,7 @@ int hjb_encoder_self_test(char *message, unsigned long size)
         { "4183e4fe", "and r12d,-2" },
         { "81430445230100", "add dword [rbx+4],0x12345" },
         { "420fb6742d00", "movzx esi,byte [rbp+r13]" },
-        { "f6840ba800000002", "test byte [rbx+rcx+168],2" },
+        { "f6840bb800000002", "test byte [rbx+rcx+184],2" },
         { "4088741500", "mov [rbp+rdx],sil" },
         { "66894308", "mov [rbx+8],ax" },
         { "4c637b0c", "movsxd r15,dword [rbx+12]" },

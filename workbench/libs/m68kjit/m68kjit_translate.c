@@ -783,6 +783,9 @@ static void flag_liveness(struct HJInsn *in, unsigned n)
    Translation of a block
    ------------------------------------------------------------------ */
 
+static int mj_fpu_decode(const struct M68KEngDomain *dom, uint32_t pc, struct HJInsn *in);
+static uint32_t mj_fpu_ops(struct HJState *st, const struct MJFPUOp *op, uint32_t n);
+
 /* Decode a block of at most 'max' instructions at pc and generate its code
    into the scratch buffer for code memory at origin. Returns the number of
    68k instructions and the bytes of code (0 when the code generator could
@@ -797,9 +800,17 @@ static unsigned translate_into(struct HJBackend *b, uint32_t pc, unsigned max, u
 
     while (n < max)
     {
-        if (n && b->dom->fpu_enabled && mj_fpu_candidate((UWORD)mj_opcode(b->dom, at)))
-            break;
-        decode_backend(b->dom, at, &insns[n], 1);
+        if (b->dom->fpu_enabled && mj_fpu_candidate((UWORD)mj_opcode(b->dom, at)))
+        {
+            if (!b->dom->fpu_blocks || !mj_fpu_decode(b->dom, at, &insns[n]))
+            {
+                if (n)
+                    break;
+                decode_backend(b->dom, at, &insns[n], 1);
+            }
+        }
+        else
+            decode_backend(b->dom, at, &insns[n], 1);
         at = insns[n].next;
         if (is_terminator(insns[n++].kind))
             break;
@@ -1385,6 +1396,8 @@ LONG mj_tr_cpu_create(struct M68KEngCPU *owner)
     st->mem = dom->base;
     st->limit = mj_fast_limit(dom);
     st->slow = (void *)(uintptr_t)slow_access;
+    st->fpu_ops = (void *)(uintptr_t)mj_fpu_ops;
+    st->owner = owner;
     st->backend = c;
     st->marks = c->b->marks;
     st->saved = c->b->guest_bytes;
@@ -1550,12 +1563,19 @@ static const struct HJFloatFormat fpu_sgl_format = {23, -FP_BIAS, FP_BIAS};
    for numerical work, allowing the exponent to go below the format limit. */
 static int fpu_normalize(uint64_t *sig, int exponent)
 {
+#if defined(__aarch64__) || defined(__x86_64__)
+    int shift = __builtin_clzll(*sig);
+
+    *sig <<= shift;
+    return exponent - shift;
+#else
     while (!(*sig & FP_INTEGER_BIT))
     {
         *sig <<= 1;
         exponent--;
     }
     return exponent;
+#endif
 }
 
 /* Exact widening of binary and signed integer sources. */
@@ -3701,19 +3721,20 @@ static void fpu_update_status(struct M68KEngFPUState *fpu, uint32_t cc,
     fpu->fpiar = pc;
 }
 
+const uint8_t mj_fpu_truth[16] =
+{
+    0x00, 0xCC, 0x01, 0xCD, 0x10, 0xDC, 0x11, 0x55, /* F through OR */
+    0xAA, 0xEE, 0xAB, 0xEF, 0xBA, 0xFE, 0x33, 0xFF  /* UN through T */
+};
+
 /* The signaling predicates have the same truth values as the IEEE-aware
    predicates. Index each truth mask by N:Z:NAN, omitting I. Use all three
    bits independently because software can write FPSR directly. */
 static int fpu_condition(unsigned predicate, uint32_t fpsr)
 {
-    static const uint8_t truth[] =
-    {
-        0x00, 0xCC, 0x01, 0xCD, 0x10, 0xDC, 0x11, 0x55, /* F through OR */
-        0xAA, 0xEE, 0xAB, 0xEF, 0xBA, 0xFE, 0x33, 0xFF  /* UN through T */
-    };
     unsigned cc = ((fpsr >> 25) & 6) | ((fpsr >> 24) & 1);
 
-    return (truth[predicate & 15] >> cc) & 1;
+    return (mj_fpu_truth[predicate & 15] >> cc) & 1;
 }
 
 /* run() passes a trap; the step of the interface passes one marked
@@ -4412,6 +4433,829 @@ static LONG mj_fpu_from_block(struct M68KEngCPU *owner, uint32_t pc, UWORD opcod
     return result;
 }
 
+/* ---- FPU instructions inside a translated block ------------------------ */
+
+/* A code generator with hjb_fpu passes a row of FPU instructions of a
+   block to mj_fpu_ops(). Operations on normalized numbers and zeros run
+   here, with integer arithmetic and the same bits in the registers and in
+   FPSR as fpu_execute(). That function takes everything else: NaNs,
+   infinities, denormals, results outside the exponent range, accesses
+   through the host, and the operations not listed here. */
+enum
+{
+    FAST_NONE, FAST_MOVE, FAST_ABS, FAST_NEG, FAST_TST, FAST_CMP, FAST_ADD, FAST_SUB,
+    FAST_MUL, FAST_DIV, FAST_SQRT, FAST_INT, FAST_INTRZ, FAST_STORE, FAST_MOVEM_LOAD,
+    FAST_MOVEM_STORE, FAST_NOP
+};
+/* struct MJFPUOp.precision: 0 to 2 as in FPCR */
+enum { FAST_SGL = 3, FAST_FPCR = 0xFF };
+
+static uint64_t fast_load(const UBYTE *p, unsigned size)
+{
+    uint64_t value = 0;
+
+    if (size == 8)
+        return (uint64_t)((uint32_t)p[0] << 24 | (uint32_t)p[1] << 16 | (uint32_t)p[2] << 8 | p[3]) << 32 |
+               ((uint32_t)p[4] << 24 | (uint32_t)p[5] << 16 | (uint32_t)p[6] << 8 | p[7]);
+    if (size == 4)
+        return (uint32_t)p[0] << 24 | (uint32_t)p[1] << 16 | (uint32_t)p[2] << 8 | p[3];
+    while (size--)
+        value = value << 8 | *p++;
+    return value;
+}
+
+static void fast_store(UBYTE *p, unsigned size, uint64_t value)
+{
+    while (size--)
+    {
+        p[size] = (UBYTE)value;
+        value >>= 8;
+    }
+}
+
+/* Whether an access of up to 96 bytes needs no more than a copy */
+static int fast_direct(const struct HJCpu *c, uint32_t addr, unsigned size, int store)
+{
+    const struct M68KEngDomain *dom = c->owner->domain;
+    uint32_t last = addr + size - 1;
+    unsigned flag = store ? M68KJIT_PAGE_WRITE_HOST : M68KJIT_PAGE_READ_HOST;
+
+    if ((uint64_t)addr + size > dom->size)
+        return 0;
+    if (!((c->st->pages[addr >> M68KJIT_PAGE_SHIFT] | c->st->pages[last >> M68KJIT_PAGE_SHIFT]) & flag))
+        return 1;
+    if (!store || ((dom->pages[addr >> M68KJIT_PAGE_SHIFT] | dom->pages[last >> M68KJIT_PAGE_SHIFT]) & flag))
+        return 0;
+    /* data beside translated code */
+    for (addr &= ~1u; addr <= last; addr += 2)
+        if (code_at(c->b, addr))
+            return 0;
+    return 1;
+}
+
+static uint32_t fast_address(const struct HJState *st, const struct HJEA *ea, unsigned stride)
+{
+    uint32_t base, index;
+
+    switch (ea->mode)
+    {
+    case EA_ABS:
+    case EA_PCDISP: return ea->value;
+    case EA_PRE: return st->a[ea->reg] - stride;
+    case EA_IND:
+    case EA_POST: return st->a[ea->reg];
+    case EA_DISP: return st->a[ea->reg] + (uint32_t)ea->disp;
+    default: break;
+    }
+    base = ea->mode == EA_PCIDX ? ea->value :
+        (ea->base_suppressed ? 0 : st->a[ea->reg]) + (uint32_t)ea->disp;
+    if (ea->index_suppressed)
+        return base;
+    index = ea->xreg < 8 ? st->d[ea->xreg] : st->a[ea->xreg - 8];
+    if (!ea->xlong)
+        index = (uint32_t)(int32_t)(int16_t)index;
+    return base + (index << ea->scale);
+}
+
+/* A normalized number inside the exponent range, or a zero */
+static int fast_operand(struct HJFloat v)
+{
+    unsigned exp = v.se & 0x7FFF;
+
+    return exp != 0x7FFF && (v.sig & FP_INTEGER_BIT ? exp != 0 : !v.sig);
+}
+
+static int fast_decode(struct HJFloat *v, unsigned format, uint64_t bits, unsigned size)
+{
+    unsigned exp, shift;
+    uint32_t sign;
+
+    if (format == FP_DOUBLE || format == FP_SINGLE)
+    {
+        if (format == FP_DOUBLE)
+        {
+            sign = (uint32_t)(bits >> 48) & 0x8000u;
+            exp = (unsigned)(bits >> 52) & 0x7FF;
+            v->sig = bits << 11;
+            if (exp == 0x7FF)
+                return 0;
+            shift = FP_BIAS - 1023;
+        }
+        else
+        {
+            sign = (uint32_t)(bits >> 16) & 0x8000u;
+            exp = (unsigned)(bits >> 23) & 0xFF;
+            v->sig = bits << 40;
+            if (exp == 0xFF)
+                return 0;
+            shift = FP_BIAS - 127;
+        }
+        v->sig &= ~FP_INTEGER_BIT;
+        if (!exp)
+        {
+            v->se = (uint16_t)sign;
+            return !v->sig;
+        }
+        v->sig |= FP_INTEGER_BIT;
+        v->se = (uint16_t)(sign | (exp + shift));
+        return 1;
+    }
+    /* a signed integer of size bytes */
+    bits <<= 64 - 8 * size;
+    sign = bits >> 63 ? 0x8000u : 0;
+    if (sign)
+        bits = 0 - bits;
+    v->sig = bits;
+    v->se = 0;
+    if (bits)
+        v->se = (uint16_t)(sign | (unsigned)(fpu_normalize(&v->sig, 8 * (int)size - 1) + FP_BIAS));
+    return 1;
+}
+
+/* Round sig, with the bits of low below it, as fpu_round_finite() does.
+   0 when the result leaves the exponent range. */
+static int fast_round(struct HJFloat *v, uint64_t sig, uint64_t low, int exp, unsigned sign,
+                      unsigned precision, unsigned mode, unsigned *status)
+{
+    static const uint8_t drops[4] = {0, 40, 11, 40};
+    static const int16_t mins[4] = {1, FP_BIAS - 126, FP_BIAS - 1022, 1};
+    static const int16_t maxs[4] = {0x7FFE, FP_BIAS + 127, FP_BIAS + 1023, 0x7FFE};
+    unsigned drop = drops[precision];
+    uint64_t kept = sig, guard = low >> 63, sticky = low << 1;
+
+    if (exp < mins[precision] || exp > maxs[precision])
+        return 0;
+    if (drop)
+    {
+        kept = sig >> drop;
+        guard = (sig >> (drop - 1)) & 1;
+        sticky = low | (sig & ((UINT64_C(1) << (drop - 1)) - 1));
+    }
+    if (guard | sticky)
+    {
+        unsigned up = mode == FP_NEAREST ? guard && (sticky || (kept & 1)) :
+            (unsigned)fpu_round_away(mode, sign != 0);
+
+        *status |= FP_INEX2;
+        kept += up;
+        if (drop ? kept >> (64 - drop) : up && !kept)
+        {
+            kept = drop ? kept >> 1 : FP_INTEGER_BIT;
+            if (++exp > maxs[precision])
+                return 0;
+        }
+    }
+    v->sig = kept << drop;
+    v->se = (uint16_t)(sign | (unsigned)exp);
+    return 1;
+}
+
+static int fast_add(struct HJFloat *v, struct HJFloat a, struct HJFloat b,
+                    unsigned precision, unsigned mode, unsigned *status)
+{
+    unsigned opposite = (a.se ^ b.se) & 0x8000, gap;
+    int exp;
+    uint64_t hi, lo;
+
+    if (!a.sig || !b.sig)
+    {
+        if (a.sig || b.sig)
+        {
+            if (!a.sig)
+                a = b;
+            return fast_round(v, a.sig, 0, a.se & 0x7FFF, a.se & 0x8000, precision, mode, status);
+        }
+        v->sig = 0;
+        v->se = (uint16_t)(opposite ? (mode == FP_DOWN) << 15 : a.se & 0x8000);
+        return 1;
+    }
+    if ((a.se & 0x7FFF) < (b.se & 0x7FFF) ||
+        ((a.se & 0x7FFF) == (b.se & 0x7FFF) && a.sig < b.sig))
+    {
+        struct HJFloat t = a;
+
+        a = b;
+        b = t;
+    }
+    exp = a.se & 0x7FFF;
+    gap = (unsigned)exp - (b.se & 0x7FFF);
+    if (!gap)
+    {
+        hi = b.sig;
+        lo = 0;
+    }
+    else if (gap < 64)
+    {
+        hi = b.sig >> gap;
+        lo = b.sig << (64 - gap);
+    }
+    else
+    {
+        /* the lowest bit stands for all below it */
+        hi = 0;
+        lo = gap == 64 ? b.sig : gap < 128 ? b.sig >> (gap - 64) | (b.sig << (128 - gap) != 0) : 1;
+    }
+    if (!opposite)
+    {
+        hi += a.sig;
+        if (hi < a.sig)
+        {
+            lo = lo >> 1 | (lo & 1) | hi << 63;
+            hi = hi >> 1 | FP_INTEGER_BIT;
+            exp++;
+        }
+    }
+    else
+    {
+        hi = a.sig - hi - (lo != 0);
+        lo = 0 - lo;
+        if (!(hi | lo))
+        {
+            v->sig = 0;
+            v->se = (uint16_t)((mode == FP_DOWN) << 15);
+            return 1;
+        }
+        if (!hi)
+        {
+            hi = lo;
+            lo = 0;
+            exp -= 64;
+        }
+        if (!(hi & FP_INTEGER_BIT))
+        {
+            int before = exp;
+            unsigned shift;
+
+            exp = fpu_normalize(&hi, exp);
+            shift = (unsigned)(before - exp);
+            hi |= lo >> (64 - shift);
+            lo <<= shift;
+        }
+    }
+    return fast_round(v, hi, lo, exp, a.se & 0x8000, precision, mode, status);
+}
+
+/* (hi:lo) / d for hi < d and the top bit of d set (Knuth's algorithm D) */
+static uint64_t fast_udiv(uint64_t hi, uint64_t lo, uint64_t d, uint64_t *rem)
+{
+    uint64_t d1 = d >> 32, d0 = d & 0xFFFFFFFFu, result = 0;
+
+    for (int i = 0; i < 2; i++)
+    {
+        uint64_t next = lo >> 32, q = hi / d1, r = hi - q * d1;
+
+        while (q >> 32 || q * d0 > (r << 32 | next))
+        {
+            q--;
+            r += d1;
+            if (r >> 32)
+                break;
+        }
+        hi = (hi << 32 | next) - q * d;
+        lo <<= 32;
+        result = result << 32 | q;
+    }
+    *rem = hi;
+    return result;
+}
+
+#if defined(__aarch64__)
+/* The root of radicand, whose top two bits are not both clear, and the
+   remainder. The processor's root of the upper bits is right to about 52
+   bits, one step of Newton's method leaves an error of a few units. */
+static uint64_t fast_isqrt(__uint128_t radicand, __uint128_t *rem)
+{
+    double estimate = (double)(uint64_t)(radicand >> 64);
+    uint64_t root;
+    __int128_t diff;
+
+    __asm__("fsqrt %d0, %d0" : "+w"(estimate));
+    estimate *= 4294967296.0;
+    root = estimate >= 18446744073709549568.0 ? UINT64_C(0xFFFFFFFFFFFFF800) : (uint64_t)estimate;
+    diff = (__int128_t)(radicand - (__uint128_t)root * root);
+    diff = (__int128_t)root + (int64_t)(diff >> 16) / (int64_t)(root >> 15);
+    root = diff > (__int128_t)UINT64_MAX ? UINT64_MAX : (uint64_t)diff;
+    while ((__uint128_t)root * root > radicand)
+        root--;
+    while (radicand - (__uint128_t)root * root > (__uint128_t)root * 2)
+        root++;
+    *rem = radicand - (__uint128_t)root * root;
+    return root;
+}
+#endif
+
+static int fast_movem(struct HJCpu *c, struct M68KEngFPUState *fpu, const struct MJFPUOp *op)
+{
+    struct HJState *st = c->st;
+    int out = op->op == FAST_MOVEM_STORE, pre = op->u.ea.mode == EA_PRE;
+    unsigned mask = op->extension & 0xFFu, bytes = op->size;
+    uint32_t addr = fast_address(st, &op->u.ea, bytes);
+    UBYTE *p;
+
+    if (!fast_direct(c, addr, bytes, out))
+        return 0;
+    p = st->mem + addr;
+    for (unsigned fp = 0; fp < 8; fp++)
+    {
+        /* FP0 has the lowest address in both orders of the mask */
+        if (!(mask & (pre ? 1u << fp : 0x80u >> fp)))
+            continue;
+        if (out)
+        {
+            fast_store(p, 4, (uint32_t)fpu->fp_sign_exp[fp] << 16);
+            fast_store(p + 4, 8, fpu->fp_significand[fp]);
+        }
+        else
+        {
+            fpu->fp_sign_exp[fp] = (UWORD)fast_load(p, 2);
+            fpu->fp_significand[fp] = fast_load(p + 4, 8);
+        }
+        p += 12;
+    }
+    if (pre)
+        st->a[op->u.ea.reg] = addr;
+    else if (op->u.ea.mode == EA_POST)
+        st->a[op->u.ea.reg] = addr + bytes;
+    return 1;
+}
+
+static int fast_fmove_out(struct HJCpu *c, struct M68KEngFPUState *fpu, const struct MJFPUOp *op)
+{
+    struct HJState *st = c->st;
+    const struct HJEA *ea = &op->u.ea;
+    struct HJFloat v = {fpu->fp_significand[op->fp], fpu->fp_sign_exp[op->fp]};
+    unsigned mode = (fpu->fpcr >> 4) & 3, status = 0, size = op->size;
+    uint32_t addr;
+    uint64_t bits = 0;
+
+    if (!fast_operand(v))
+        return 0;
+    if (op->format == FP_SINGLE || op->format == FP_DOUBLE)
+    {
+        int single = op->format == FP_SINGLE;
+
+        if (!v.sig)
+            bits = (uint64_t)(v.se >> 15) << (single ? 31 : 63);
+        else
+        {
+            if (!fast_round(&v, v.sig, 0, v.se & 0x7FFF, v.se & 0x8000, single ? 1 : 2, mode, &status))
+                return 0;
+            bits = fpu_binary_bits(v, &fpu_precision[single ? 1 : 2]);
+        }
+    }
+    else if (op->format != FP_EXTENDED)
+    {
+        bits = fpu_integer_bits(v, size, mode, &status);
+        if (status & ~(unsigned)FP_INEX2)
+            return 0;
+    }
+    if (ea->mode == EA_DN)
+    {
+        uint32_t mask = UINT32_MAX >> (32 - 8 * size);
+
+        st->d[ea->reg] = (st->d[ea->reg] & ~mask) | (uint32_t)bits;
+    }
+    else
+    {
+        addr = fast_address(st, ea, op->stride);
+        if (!fast_direct(c, addr, size, 1))
+            return 0;
+        if (op->format == FP_EXTENDED)
+        {
+            fast_store(st->mem + addr, 4, (uint32_t)v.se << 16);
+            fast_store(st->mem + addr + 4, 8, v.sig);
+        }
+        else
+            fast_store(st->mem + addr, size, bits);
+        if (ea->mode == EA_PRE)
+            st->a[ea->reg] = addr;
+        else if (ea->mode == EA_POST)
+            st->a[ea->reg] = addr + op->stride;
+    }
+    fpu_update_status(fpu, 0, 1, status, op->pc);
+    return 1;
+}
+
+/* One instruction, or 0 without any effect */
+static int fast_op(struct HJCpu *c, struct M68KEngFPUState *fpu, const struct MJFPUOp *op)
+{
+    struct HJState *st = c->st;
+    struct HJFloat a, b, v;
+    unsigned mode = (fpu->fpcr >> 4) & 3, precision = op->precision, status = 0;
+    uint32_t addr = 0, cc = 0;
+    int write = 1;
+
+    if (op->op == FAST_NONE)
+        return 0;
+    if (op->op == FAST_NOP)
+        return 1;
+    if (op->op >= FAST_MOVEM_LOAD)
+        return fast_movem(c, fpu, op);
+    if (op->op == FAST_STORE)
+        return fast_fmove_out(c, fpu, op);
+    if (precision == FAST_FPCR && (precision = (fpu->fpcr >> 6) & 3) == 3)
+        return 0;
+
+    switch (op->source)
+    {
+    case MJ_FPU_FROM_REG:
+        b = (struct HJFloat){fpu->fp_significand[op->format], fpu->fp_sign_exp[op->format]};
+        break;
+    case MJ_FPU_FROM_IMM:
+        b = (struct HJFloat){op->u.imm.sig, op->u.imm.se};
+        break;
+    default:
+        if (op->u.ea.mode == EA_DN)
+        {
+            if (!fast_decode(&b, op->format, st->d[op->u.ea.reg] & (UINT32_MAX >> (32 - 8 * op->size)),
+                             op->size))
+                return 0;
+            break;
+        }
+        addr = fast_address(st, &op->u.ea, op->stride);
+        if (!fast_direct(c, addr, op->size, 0))
+            return 0;
+        if (op->format == FP_EXTENDED)
+            b = (struct HJFloat){fast_load(st->mem + addr + 4, 8), (uint16_t)fast_load(st->mem + addr, 2)};
+        else if (!fast_decode(&b, op->format, fast_load(st->mem + addr, op->size), op->size))
+            return 0;
+        break;
+    }
+    a = (struct HJFloat){fpu->fp_significand[op->fp], fpu->fp_sign_exp[op->fp]};
+    /* The registers hold a quiet NaN after a reset, and some programs
+       compute with that, or go on after an overflow. No rounding then. */
+    if ((fpu_special(b) || fpu_special(a)) && op->op >= FAST_ADD && op->op <= FAST_DIV)
+    {
+        struct HJFloatIntermediate unused;
+
+        v = op->op == FAST_MUL ? fpu_mul(a, b, &fpu_precision[0], mode, &status, &unused) :
+            op->op == FAST_DIV ? fpu_div(a, b, &fpu_precision[0], mode, &status, &unused) :
+            fpu_add(a, b, op->op == FAST_SUB, &fpu_precision[0], mode, &status, &unused);
+        if (status)
+            return 0;
+        cc = fpu_cc(v);
+        goto done;
+    }
+    if (op->op == FAST_MOVE && fpu_special(b))
+    {
+        if (fpu_is_nan(b) && !(b.sig & FP_QUIET_BIT))
+            return 0;
+        v = b;
+        cc = fpu_cc(v);
+        goto done;
+    }
+    if (!fast_operand(b))
+        return 0;
+    if (op->op >= FAST_CMP && op->op <= FAST_DIV && !fast_operand(a))
+        return 0;
+    v = b;
+
+    switch (op->op)
+    {
+    case FAST_TST:
+        write = 0;
+        break;
+    case FAST_CMP:
+    {
+        /* a zero is less than every number of its sign */
+        int32_t ax = a.sig ? a.se & 0x7FFF : -1, bx = b.sig ? b.se & 0x7FFF : -1;
+
+        write = 0;
+        if ((a.sig | b.sig) && ((a.se ^ b.se) & 0x8000))
+            cc = (a.se & 0x8000) ? FP_N : 0;
+        else if (ax == bx && a.sig == b.sig)
+            cc = FP_Z;
+        else
+            cc = ((ax < bx || (ax == bx && a.sig < b.sig)) != ((a.se & 0x8000) != 0)) ? FP_N : 0;
+        break;
+    }
+    case FAST_ABS:
+    case FAST_NEG:
+    case FAST_MOVE:
+        if (op->op == FAST_ABS)
+            v.se &= 0x7FFF;
+        else if (op->op == FAST_NEG)
+            v.se ^= 0x8000;
+        if (!v.sig)
+            v.se &= 0x8000;
+        else if (!fast_round(&v, v.sig, 0, v.se & 0x7FFF, v.se & 0x8000, precision, mode, &status))
+            return 0;
+        break;
+    case FAST_SUB:
+        b.se ^= 0x8000;
+        /* fall through */
+    case FAST_ADD:
+        if (!fast_add(&v, a, b, precision, mode, &status))
+            return 0;
+        break;
+    case FAST_MUL:
+    {
+        unsigned sign = (a.se ^ b.se) & 0x8000;
+        int exp = (a.se & 0x7FFF) + (b.se & 0x7FFF) - FP_BIAS;
+        __uint128_t product;
+
+        if (!a.sig || !b.sig)
+        {
+            v = (struct HJFloat){0, (uint16_t)sign};
+            break;
+        }
+        if (precision == FAST_SGL)
+        {
+            a.sig &= UINT64_MAX << 40;
+            b.sig &= UINT64_MAX << 40;
+        }
+        product = (__uint128_t)a.sig * b.sig;
+        if (product >> 127)
+            exp++;
+        else
+            product <<= 1;
+        if (!fast_round(&v, (uint64_t)(product >> 64), (uint64_t)product, exp, sign, precision, mode, &status))
+            return 0;
+        break;
+    }
+    case FAST_DIV:
+    {
+        unsigned sign = (a.se ^ b.se) & 0x8000;
+        int exp = (a.se & 0x7FFF) - (b.se & 0x7FFF) + FP_BIAS;
+        uint64_t quotient, rem;
+
+        if (!b.sig)
+            return 0;
+        if (!a.sig)
+        {
+            v = (struct HJFloat){0, (uint16_t)sign};
+            break;
+        }
+        if (precision == FAST_SGL)
+        {
+            a.sig &= UINT64_MAX << 40;
+            b.sig &= UINT64_MAX << 40;
+        }
+        if (a.sig < b.sig)
+        {
+            exp--;
+            quotient = fast_udiv(a.sig, 0, b.sig, &rem);
+        }
+        else
+            quotient = fast_udiv(a.sig >> 1, a.sig << 63, b.sig, &rem);
+        /* the remainder against half the divisor: the bits below */
+        rem = rem ? (rem >= b.sig - rem ? FP_INTEGER_BIT : 0) | (rem != b.sig - rem) : 0;
+        if (!fast_round(&v, quotient, rem, exp, sign, precision, mode, &status))
+            return 0;
+        break;
+    }
+    case FAST_SQRT:
+#if defined(__aarch64__)
+    {
+        int exp = (b.se & 0x7FFF) - FP_BIAS;
+        __uint128_t rem;
+        uint64_t root;
+
+        if (!b.sig)
+        {
+            v.se &= 0x8000;
+            break;
+        }
+        if (b.se & 0x8000)
+            return 0;
+        root = fast_isqrt((__uint128_t)b.sig << (exp & 1 ? 64 : 63), &rem);
+        exp = (exp - (exp & 1)) / 2;
+        if (!fast_round(&v, root, rem > root ? UINT64_MAX : rem != 0, exp + FP_BIAS, 0, precision, mode, &status))
+            return 0;
+        break;
+    }
+#else
+        return 0;
+#endif
+    default: /* FAST_INT, FAST_INTRZ */
+        v = fpu_round_integer(b, op->op == FAST_INTRZ ? FP_TO_ZERO : mode, &status);
+        break;
+    }
+
+    if (op->op != FAST_CMP)
+        cc = (v.se & 0x8000 ? FP_N : 0) | (v.sig ? 0 : FP_Z);
+done:
+    if (write)
+    {
+        fpu->fp_significand[op->fp] = v.sig;
+        fpu->fp_sign_exp[op->fp] = v.se;
+    }
+    if (op->source == MJ_FPU_FROM_EA)
+    {
+        if (op->u.ea.mode == EA_PRE)
+            st->a[op->u.ea.reg] = addr;
+        else if (op->u.ea.mode == EA_POST)
+            st->a[op->u.ea.reg] = addr + op->stride;
+    }
+    fpu_update_status(fpu, cc, 0, status, op->pc);
+    return 1;
+}
+
+/* Called from translated code with D0-D7, A0-A7 and the flags in the
+   state. 0 when all n instructions ran, else the HJ_EXIT_* reason, with
+   the state's pc at the first one that did not run. */
+static uint32_t mj_fpu_ops(struct HJState *st, const struct MJFPUOp *op, uint32_t n)
+{
+    struct HJCpu *c = st->backend;
+    struct M68KEngCPU *owner = c->owner;
+    struct M68KEngFPUState *fpu = &owner->fpu;
+
+    for (; n; n--, op++)
+    {
+        struct MJFPUTrap trap = {0};
+        LONG result;
+
+        /* Exceptions are the run loop's. */
+        if ((fpu->fpcr & 0xFF00u) || owner->fpu_pending)
+        {
+            st->pc = op->pc;
+            return HJ_EXIT_FAULT;
+        }
+        if (fast_op(c, fpu, op))
+        {
+            owner->fpu_live = 1;
+            continue;
+        }
+        trap.arithmetic = owner->domain->fpu_traps;
+        result = mj_fpu_from_block(owner, op->pc, op->opcode, op->extension, &trap);
+        if (st->yield || st->epoch != owner->domain->epoch)
+            st->epoch = 0;
+        if (result != M68KENG_OK)
+        {
+            st->pc = op->pc;
+            return result == M68KENG_ERR_UNSUPPORTED || result == MJ_FPU_FPSP ? HJ_EXIT_FAULT : HJ_EXIT_ABORT;
+        }
+        if (st->yield && op->can_yield)
+        {
+            st->pc = op->next;
+            return HJ_EXIT_YIELD;
+        }
+    }
+    return 0;
+}
+
+/* Decode an FPU instruction for a block. 0 leaves it to the run loop:
+   FSAVE and FRESTORE, FDBcc, FTRAPcc, and what fpu_execute() declines by
+   its form. */
+static int mj_fpu_decode(const struct M68KEngDomain *dom, uint32_t pc, struct HJInsn *in)
+{
+    static const uint8_t sizes[] = {4, 4, 12, 0, 2, 8, 1, 0};
+    struct HJDec d = { .dom = dom, .at = pc };
+    struct HJIndirect indirect = {0};
+    struct MJFPUOp *op = &in->fpu;
+    unsigned opcode = fetch16(&d), extension = fetch16(&d);
+    unsigned mode = (opcode >> 3) & 7, reg = opcode & 7, kind = extension >> 13;
+    unsigned format = (extension >> 10) & 7, operation = extension & 0x7F;
+
+    memset(in, 0, sizeof(*in));
+    if (d.bad || (opcode & 0xFF00u) != 0xF200u)
+        return 0;
+    in->pc = pc;
+    in->opcode = (uint16_t)opcode;
+    in->kind = K_FPU;
+    op->pc = pc;
+    op->opcode = (uint16_t)opcode;
+    op->extension = (uint16_t)extension;
+    op->can_yield = 1;
+    if (opcode & 0x80u) /* FBcc */
+    {
+        uint32_t disp = (uint32_t)(int32_t)(int16_t)extension;
+
+        if (opcode & 0x40u)
+            disp = (uint32_t)extension << 16 | fetch16(&d);
+        if (d.bad || (opcode & 0x3Fu) >= 32)
+            return 0;
+        if (!(opcode & 0x3Fu))
+        {
+            /* FNOP and every other FBF never branch */
+            op->op = FAST_NOP;
+            in->next = op->next = d.at;
+            return 1;
+        }
+        in->kind = K_FBCC;
+        in->cond = (uint8_t)(opcode & 0x3Fu);
+        in->target = pc + 2 + disp;
+        in->next = d.at;
+        return 1;
+    }
+    if (opcode & 0x40u) /* FScc */
+    {
+        if (extension >= 32 || mode == 1 || (mode == 7 && reg >= 2) ||
+            !decode_ea_full(&d, mode, reg, 1, M_DALT, &op->u.ea, &indirect))
+            return 0;
+    }
+    else if (kind == FP_MOVEM_LOAD || kind == FP_MOVEM_STORE)
+    {
+        int out = kind == FP_MOVEM_STORE, pre = !(extension & 0x1000u);
+        unsigned mask = extension & 0xFFu;
+
+        if ((extension & 0x0700u) || (pre && !out) || ((extension & 0x0800u) && (extension & 0x008Fu)) ||
+            !decode_ea_full(&d, mode, reg, 12, pre ? M(EA_PRE) : out ? M_CALT : M_CALT | M(EA_POST),
+                            &op->u.ea, &indirect))
+            return 0;
+        if (!(extension & 0x0800u) && mask && !indirect.iis)
+        {
+            op->op = out ? FAST_MOVEM_STORE : FAST_MOVEM_LOAD;
+            for (; mask; mask &= mask - 1)
+                op->size += 12;
+        }
+    }
+    else if ((extension & 0xFC00u) == 0x5C00u || kind == FP_REG)
+    {
+        if (opcode & 0x3Fu)
+            return 0;
+        op->source = MJ_FPU_FROM_REG;
+    }
+    else
+    {
+        int control = kind == FP_CONTROL_LOAD || kind == FP_CONTROL_STORE;
+        int out = kind == FP_STORE || kind == FP_CONTROL_STORE;
+        unsigned size = sizes[format], allowed = out ? M_MALT : (M_DATA & ~(M(EA_DN) | M(EA_IMM)));
+
+        if (control)
+        {
+            if (!format || (extension & 0x3FFu))
+                return 0;
+            size = 4 * ((format >> 2) + ((format >> 1) & 1) + (format & 1));
+        }
+        else if ((kind != FP_LOAD && kind != FP_STORE) || !size || (out && operation))
+            return 0;
+        if (size <= 4)
+            allowed |= M(EA_DN);
+        if (control && format == 1)
+            allowed |= M(EA_AN);
+        op->size = (uint8_t)size;
+        op->stride = (uint8_t)(size == 1 && reg == 7 ? 2 : size);
+        if (!out && mode == 7 && reg == 4)
+        {
+            uint16_t words[6] = {0};
+            struct HJFloat v;
+
+            for (unsigned i = 0; i < (size == 1 ? 1 : size / 2); i++)
+                words[i] = fetch16(&d);
+            if (format == FP_EXTENDED)
+                v = (struct HJFloat){fpu_bits(words + 2, 8), words[0]};
+            else
+                v = fpu_decode_scalar(format, fpu_bits(words, control ? 4 : size), control ? 4 : size);
+            op->u.imm.sig = v.sig;
+            op->u.imm.se = v.se;
+            op->source = MJ_FPU_FROM_IMM;
+        }
+        else
+        {
+            if (!decode_ea_full(&d, mode, reg, (int)size, allowed, &op->u.ea, &indirect))
+                return 0;
+            op->source = MJ_FPU_FROM_EA;
+        }
+        if (kind == FP_STORE && !indirect.iis)
+            op->op = FAST_STORE;
+    }
+    if (d.bad)
+        return 0;
+    in->next = op->next = d.at;
+    op->format = (uint8_t)format;
+    op->fp = (uint8_t)((extension >> 7) & 7);
+
+    if (!(opcode & 0x40u) && (kind == FP_REG || kind == FP_LOAD) && !indirect.iis &&
+        (extension & 0xFC00u) != 0x5C00u)
+    {
+        op->precision = FAST_FPCR;
+        if (operation == 0x41 || operation == 0x45)
+        {
+            op->precision = operation & 4 ? 2 : 1;
+            operation = FP_SQRT;
+        }
+        else if (operation & 0x40)
+        {
+            op->precision = operation & 4 ? 2 : 1;
+            operation &= ~0x44u;
+            /* only the operations that have such forms */
+            if (operation != FP_MOVE && operation != FP_ABS && operation != FP_NEG && operation != FP_DIV &&
+                operation != FP_ADD && operation != FP_MUL && operation != FP_SUB)
+                operation = 0x7F;
+        }
+        switch (operation)
+        {
+        case FP_MOVE: op->op = FAST_MOVE; break;
+        case FP_ABS: op->op = FAST_ABS; break;
+        case FP_NEG: op->op = FAST_NEG; break;
+        case FP_TST: op->op = FAST_TST; op->precision = 0; break;
+        case FP_CMP: op->op = FAST_CMP; op->precision = 0; break;
+        case FP_ADD: op->op = FAST_ADD; break;
+        case FP_SUB: op->op = FAST_SUB; break;
+        case FP_MUL: op->op = FAST_MUL; break;
+        case FP_DIV: op->op = FAST_DIV; break;
+        case FP_SGLMUL: op->op = FAST_MUL; op->precision = FAST_SGL; break;
+        case FP_SGLDIV: op->op = FAST_DIV; op->precision = FAST_SGL; break;
+        case FP_SQRT: op->op = FAST_SQRT; break;
+        case FP_INT: op->op = FAST_INT; op->precision = 0; break;
+        case FP_INTRZ: op->op = FAST_INTRZ; op->precision = 0; break;
+        default: break;
+        }
+    }
+    return 1;
+}
+
 /* The F-line encodings of 68040 integer-unit instructions: CINV, CPUSH,
    MOVE16. They are no Line-F exception on a 68040; this engine does not
    execute them. */
@@ -4507,6 +5351,7 @@ void mj_tr_run(struct M68KEngCPU *owner, ULONG budget, struct M68KEngExit *x, in
     const struct M68KEngDomain *dom = owner->domain;
     struct HJState *st = c->st;
     ULONG retired = 0;
+    int in_c = !dom->fpu_blocks;  /* an FP instruction runs in C, not in a block */
 
     st->abort = 0;
     st->yield = 0;
@@ -4517,6 +5362,7 @@ void mj_tr_run(struct M68KEngCPU *owner, ULONG budget, struct M68KEngExit *x, in
     {
         uint32_t pc = st->pc, reason;
         ULONG opcode = 0;
+        struct HJInsn fp;
         struct HJBlock *blk;
         int whole;
 
@@ -4533,17 +5379,22 @@ void mj_tr_run(struct M68KEngCPU *owner, ULONG budget, struct M68KEngExit *x, in
             x->address = pc;
             break;
         }
-        /* An FP instruction begins in C after the preceding block has
-           committed its integer registers. No FP code is emitted. */
+        /* An FP instruction runs in C, after the preceding block has
+           committed its integer registers, unless the code generator takes
+           FP instructions into its blocks. Then only those are left here
+           that no block can hold, that a block just declined, or that may
+           have to deliver an exception. */
         if (dom->fpu_enabled)
             opcode = mj_opcode(dom, pc);
-        if (mj_fpu_candidate((UWORD)opcode))
+        if (mj_fpu_candidate((UWORD)opcode) &&
+            (in_c || (owner->fpu.fpcr & 0xFF00u) || owner->fpu_pending || !mj_fpu_decode(dom, pc, &fp)))
         {
             struct MJFPUTrap trap = {0};
             int frame = mj_fpu_frame((UWORD)opcode);
             UWORD extension = 0;
             LONG result;
 
+            in_c = !dom->fpu_blocks;
             trap.arithmetic = dom->fpu_traps;
             trap.deliver = deliver;
             /* a held exception first, as the step takes it: the
@@ -4670,8 +5521,9 @@ void mj_tr_run(struct M68KEngCPU *owner, ULONG budget, struct M68KEngExit *x, in
             mj_text(x, "divisor read through the host");
             break;
         }
-        /* A cached BASE block may still end at the old Line-F stub
-           when the host fixture enables the helper on a live domain. */
+        /* A block declined an FP instruction. A cached BASE block may
+           also still end at the old Line-F stub when the host fixture
+           enables the helper on a live domain. */
         pc = st->pc;
         if (dom->fpu_enabled && mj_fpu_candidate((UWORD)mj_opcode(dom, pc)))
         {
@@ -4680,6 +5532,7 @@ void mj_tr_run(struct M68KEngCPU *owner, ULONG budget, struct M68KEngExit *x, in
                 mj_exit(x, M68KENG_STOP_BUDGET, pc, retired);
                 break;
             }
+            in_c = 1;
             continue;
         }
         mj_classify(dom, x, pc, retired);
