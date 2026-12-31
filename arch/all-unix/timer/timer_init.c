@@ -6,8 +6,9 @@
  * UNIX-hosted timer driver.
  * Unix operating systems have only one usable timer, producing SIGALRM.
  * In this implementation we run the timer with a fixed frequency, which
- * is a multiple of VBlank frequency.
- * TODO: Rewrite UNIX-hosted timer.device to use variable delays, for improved accuracy.
+ * is a multiple of VBlank frequency. If the host has clock_gettime(), the clocks
+ * are read from it, and TimerSetAlarm() brings the signal forward for requests
+ * to UNIT_MICROHZ and the EClock units that end between two ticks.
  */
 
 #include <aros/bootloader.h>
@@ -59,68 +60,57 @@
  */
 int atoi(const char *nptr);
 
-/* The host's monotonic clock, in microseconds. */
-static UQUAD HostNow(struct TimerBase *TimerBase)
-{
-    struct timespec ts;
+/* The EClock of a PAL Amiga. Without clock_gettime() it counts the ticks. */
+#define HOST_ECLOCK 709379
 
-    TimerBase->tb_Platform.clock_gettime(CLOCK_MONOTONIC, &ts);
-    AROS_HOST_BARRIER
-    return (UQUAD)ts.tv_sec * 1000000 + ts.tv_nsec / 1000;
-}
-
-/* Handle periodic timer and drive exec VBlank */
+/* Handle the timer signal and drive exec VBlank */
 static void TimerTick(struct TimerBase *TimerBase, struct ExecBase *SysBase)
 {
-    /*
-     * Advance the clocks by the time that went by. A fixed period per
-     * SIGALRM lost time for good: the host does not queue a signal that is
-     * already pending, so ticks that came while AROS was not running (the
-     * host did not schedule it, or interrupts were off) were one, and the
-     * uptime and system time fell behind - by over a second at a time.
-     * The host's monotonic clock counts all of it. Without clock_gettime()
-     * a tick is still the period.
-     */
-    if (TimerBase->tb_Platform.clock_gettime)
-    {
-        UQUAD now = HostNow(TimerBase);
-        UQUAD d = now - TimerBase->tb_Platform.tb_HostLast;
-        struct timeval delta;
+    struct PlatformTimer *pt = &TimerBase->tb_Platform;
 
-        TimerBase->tb_Platform.tb_HostLast = now;
-        delta.tv_secs  = d / 1000000;
-        delta.tv_micro = d % 1000000;
-        ADDTIME(&TimerBase->tb_CurrentTime, &delta);
-        ADDTIME(&TimerBase->tb_Elapsed, &delta);
-        TimerBase->tb_Platform.tb_HostElapsed += d;
-        TimerBase->tb_ticks_total = TimerBase->tb_Platform.tb_HostElapsed * TimerBase->tb_eclock_rate / 1000000;
+    if (pt->clock_gettime)
+    {
+        ULONG period = pt->tb_VBlankTime.tv_micro;
+
+        TimerClockRead(TimerBase, TRUE, NULL, NULL);
+        handleMicroHZ(TimerBase, SysBase);
+
+        /* A signal that TimerSetAlarm() asked for may come between ticks */
+        if (pt->tb_HostLast + period / 8 < pt->tb_NextTick)
+        {
+            TimerSetAlarm(TimerBase);
+            return;
+        }
+        pt->tb_NextTick += period;
+        if (pt->tb_NextTick <= pt->tb_HostLast)
+            pt->tb_NextTick = pt->tb_HostLast + period;
+        TimerSetAlarm(TimerBase);
     }
     else
     {
-        ADDTIME(&TimerBase->tb_CurrentTime, &TimerBase->tb_Platform.tb_VBlankTime);
-        ADDTIME(&TimerBase->tb_Elapsed, &TimerBase->tb_Platform.tb_VBlankTime);
+        ADDTIME(&TimerBase->tb_CurrentTime, &pt->tb_VBlankTime);
+        ADDTIME(&TimerBase->tb_Elapsed, &pt->tb_VBlankTime);
         TimerBase->tb_ticks_total++;
+        handleMicroHZ(TimerBase, SysBase);
     }
-
-    handleMicroHZ(TimerBase, SysBase);
 
     /*
      * With the host clock the time no longer advances in steps that meet a
      * UNIT_VBLANK request's end on a VBlank, so a request checked only on
-     * VBlanks waited one more: check them on every tick, as MICROHZ ones.
+     * VBlanks waited one more: check them on every tick.
      */
-    if (TimerBase->tb_Platform.clock_gettime)
+    if (pt->clock_gettime)
         handleVBlank(TimerBase, SysBase);
 
     /* Now handle VBlank emulation via divisor */
-    TimerBase->tb_Platform.tb_TimerCount++;
-    if (TimerBase->tb_Platform.tb_TimerCount == TimerBase->tb_Platform.tb_VBlankTicks)
+    pt->tb_TimerCount++;
+    if (pt->tb_TimerCount == pt->tb_VBlankTicks)
     {
         vblank_Cause(SysBase);
-        if (!TimerBase->tb_Platform.clock_gettime)
+        if (!pt->clock_gettime)
             handleVBlank(TimerBase, SysBase);
 
-        TimerBase->tb_Platform.tb_TimerCount = 0;
+        pt->tb_TimerCount = 0;
     }
 }
 
@@ -130,6 +120,7 @@ static int Timer_Init(struct TimerBase *TimerBase)
 {
     APTR BootLoaderBase;
     struct itimerval interval;
+    ULONG tickrate;
     int ret;
 
     HostLibBase = OpenResource("hostlib.resource");
@@ -178,18 +169,25 @@ static int Timer_Init(struct TimerBase *TimerBase)
         }
     }
 
-    /* Calculate effective EClock timer frequency. Set it also in ExecBase public field. */
-    TimerBase->tb_eclock_rate = SysBase->VBlankFrequency * TimerBase->tb_Platform.tb_VBlankTicks;
-    SysBase->ex_EClockFrequency = TimerBase->tb_eclock_rate;
-    D(bug("[Timer_Init] Timer frequency is %d\n", TimerBase->tb_eclock_rate));
-
     /* Calculate timer period in us */
+    tickrate = SysBase->VBlankFrequency * TimerBase->tb_Platform.tb_VBlankTicks;
     TimerBase->tb_Platform.tb_VBlankTime.tv_secs  = 0;
-    TimerBase->tb_Platform.tb_VBlankTime.tv_micro = 1000000 / TimerBase->tb_eclock_rate;
+    TimerBase->tb_Platform.tb_VBlankTime.tv_micro = 1000000 / tickrate;
+
+    /* Set EClock frequency, also in ExecBase public field. */
+    TimerBase->tb_eclock_rate = TimerBase->tb_Platform.clock_gettime ? HOST_ECLOCK : tickrate;
+    SysBase->ex_EClockFrequency = TimerBase->tb_eclock_rate;
+    D(bug("[Timer_Init] Tick rate is %d, EClock is %d Hz\n", tickrate, TimerBase->tb_eclock_rate));
 
     /* Start up our system timer. */
     if (TimerBase->tb_Platform.clock_gettime)
-        TimerBase->tb_Platform.tb_HostLast = HostNow(TimerBase);
+    {
+        UQUAD now = HostNow(TimerBase);
+
+        TimerBase->tb_Platform.tb_NextTick = now + TimerBase->tb_Platform.tb_VBlankTime.tv_micro;
+        TimerBase->tb_Platform.tb_Alarm = TimerBase->tb_Platform.tb_NextTick;
+        TimerBase->tb_Platform.tb_HostLast = now;
+    }
     interval.it_interval.tv_sec  = interval.it_value.tv_sec  = 0;
     interval.it_interval.tv_usec = interval.it_value.tv_usec = TimerBase->tb_Platform.tb_VBlankTime.tv_micro;
 
