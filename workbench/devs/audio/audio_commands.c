@@ -62,6 +62,11 @@ struct AudioControl
     BOOL closing, reply, deferred;
 };
 
+/* A driver that mixes ahead in bursts needs more than the usual pipeline.
+ * What one stream learnt about it also holds for the next.
+ */
+static ULONG audio_grown;
+
 static BYTE collect_mix_replies(ETASK *eta, UQUAD *fault_frame);
 static void fill_mix_slots(ETASK *eta, BOOL closing);
 
@@ -618,6 +623,7 @@ static void begin_mix_stream(ETASK *eta)
 
     eta->et_stream = TRUE;
     eta->et_prime = TRUE;
+    eta->et_starved = FALSE;
     eta->et_pack = eta->et_tail = eta->et_frame;
 }
 
@@ -1244,7 +1250,7 @@ static void fill_mix_slots(ETASK *eta, BOOL closing)
         {
             memset(eta->et_output[slot], 0, sizeof(eta->et_output[slot]));
             eta->et_prime = FALSE;
-            submit_mix_slot(eta, slot, AUDIO_PRIMER_FRAMES, 0);
+            submit_mix_slot(eta, slot, AUDIO_PRIMER_FRAMES + audio_grown, 0);
             continue;
         }
         if (eta->et_tail <= eta->et_pack && !mixer_running(eta))
@@ -1252,6 +1258,15 @@ static void fill_mix_slots(ETASK *eta, BOOL closing)
         if (!closing && eta->et_frame < end + AUDIO_JOIN_FRAMES)
             break;
 
+        if (eta->et_starved)
+        {
+            /* Follow the gap with silence and link the next block to it, so
+               that later blocks arrive this much earlier. */
+            eta->et_starved = FALSE;
+            memset(eta->et_output[slot], 0, AUDIO_GROW_FRAMES * sizeof(eta->et_output[slot][0]));
+            submit_mix_slot(eta, slot, AUDIO_GROW_FRAMES, 0);
+            continue;
+        }
         pack_mix_frames(eta, eta->et_output[slot]);
         eta->et_pack = end;
         if (!closing)
@@ -1319,6 +1334,14 @@ static BYTE collect_mix_replies(ETASK *eta, UQUAD *fault_frame)
         track_mix_rate(eta, audio_now(eta), (completed == 1) ? end : 0);
     if (eta->et_pending == 1 || eta->et_pending == 2)
         eta->et_last = (eta->et_pending == 1) ? 0 : 1;
+    if (completed && !error && !eta->et_pending && !eta->et_starved && eta->et_stream &&
+        mixer_running(eta) && audio_grown + AUDIO_GROW_FRAMES <= AUDIO_FRAMES(AUDIO_GROW_MAX_US))
+    {
+        /* Nothing was linked to the last block: the rest of its mixing pass is silent. */
+        eta->et_starved = TRUE;
+        audio_grown += AUDIO_GROW_FRAMES;
+        D(bug("audio starved, %lu frames added\n", (unsigned long)audio_grown));
+    }
     return error;
 }
 

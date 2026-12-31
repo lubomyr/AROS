@@ -163,7 +163,12 @@ ENODE *enode_GetPrecNode(ELIST *thelist, ENODE *thenode);
 #define AUDIO_PRIMER_FRAMES AUDIO_FRAMES(AUDIO_PRIMER_US)
 #define AUDIO_RING_CHUNKS 4
 #define AUDIO_RING_FRAMES (AUDIO_RING_CHUNKS * AUDIO_MIX_FRAMES)
-#define AUDIO_CLOSE_US (AUDIO_PRIMER_US + (AUDIO_RING_CHUNKS + 1) * AUDIO_CHUNK_US)
+/* Silence added when AHI ran out of samples, and its limit. */
+#define AUDIO_GROW_US 10000UL
+#define AUDIO_GROW_MAX_US 60000UL
+#define AUDIO_GROW_FRAMES AUDIO_FRAMES(AUDIO_GROW_US)
+#define AUDIO_SLOT_FRAMES AUDIO_FRAMES(AUDIO_PRIMER_US + AUDIO_GROW_MAX_US)
+#define AUDIO_CLOSE_US (AUDIO_PRIMER_US + AUDIO_GROW_MAX_US + (AUDIO_RING_CHUNKS + 1) * AUDIO_CHUNK_US)
 #define AUDIO_ABORT_RETRY_US 1000UL
 #define AUDIO_CLOCK_SCALE 1000000000ULL
 #define AUDIO_RATE_MILLIHZ (AUDIO_MIX_RATE * 1000UL)
@@ -208,10 +213,10 @@ struct etask
 
     /* Only the worker accesses the renderer, output slots and alarm. */
     UQUAD et_frame, et_pack, et_tail;
-    BOOL et_stream, et_prime, et_fault_pending;
+    BOOL et_stream, et_prime, et_starved, et_fault_pending;
     BYTE et_fault;
     struct AHIRequest et_ahi[2];
-    LONG et_output[2][AUDIO_PRIMER_FRAMES][2];
+    LONG et_output[2][AUDIO_SLOT_FRAMES][2];
     UQUAD et_slot_end[2];
     UBYTE et_pending, et_last;
     UQUAD et_rate_time, et_rate_frame, et_rate_last;
