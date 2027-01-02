@@ -479,6 +479,56 @@ void m68k_program_stop(struct M68KEmuContext *ctx, BOOL fault)
     }
 }
 
+/* A task or process whose code is in a 68k library from disk */
+static BOOL library_code(struct M68KEmuContext *ctx, ULONG entry)
+{
+    for (UWORD i = 0; i < ctx->num_lib_images; i++)
+    {
+        ULONG data = ctx->lib_image[i], size = 0, next = 0, hunks = 0;
+
+        for (; data && hunks++ < 100 && M68KEmu_ImageHunk(ctx, data, &size, &next); data = next)
+            if (entry >= data && entry - data < size)
+                return TRUE;
+    }
+    return FALSE;
+}
+
+/* Libraries of a 68k program are its own here: no other program can open
+   them, and they are never expunged. The tasks they started (MUI has some)
+   wait for ever once the program and its own processes are gone, and would
+   keep its memory. End them then. The caller holds the program's lock. */
+static void library_children_stop(struct M68KEmuContext *ctx)
+{
+    if (!ctx->main_done || ctx->faulted || !ctx->num_lib_children ||
+        ctx->num_children != ctx->num_lib_children)
+        return;
+    for (UWORD i = 0; i < ctx->num_shadows; i++)
+        if (ctx->shadow_map[i].type == M68K_SHADOW_WINDOW && ctx->shadow_map[i].native_ptr &&
+            !ctx->shadow_map[i].saved_addr_only)
+            return;
+    m68k_program_stop(ctx, TRUE);
+}
+
+void m68k_program_done(struct M68KEmuContext *ctx)
+{
+    m68k_gil_hold(ctx);
+    ctx->main_done = TRUE;
+    library_children_stop(ctx);
+    m68k_gil_unhold(ctx);
+}
+
+/* The CPU of a new task needs some MB of native memory, for which its
+   constructor has no way to fail: refuse the task while that is missing. */
+#define CHILD_NATIVE_MEMORY (6 * 1024 * 1024)
+static BOOL child_memory(struct M68KEmuContext *ctx)
+{
+    if (AvailMem(MEMF_ANY | MEMF_LARGEST) >= CHILD_NATIVE_MEMORY)
+        return TRUE;
+    m68k_log(ctx, "%s: not enough memory for another task",
+             ctx->program_name[0] ? ctx->program_name : "68k program");
+    return FALSE;
+}
+
 /* ---------------------------------------------------------------------- */
 /* the program's lock                                                     */
 
@@ -1983,6 +2033,7 @@ struct M68KChild
     ULONG copy;         /* a seglist copied for this child that it gives back at its end, or 0 */
     struct M68KGuestSeg seg;   /* a LoadSeg() copy it took with NP_FreeSeglist, given back at its end by its record */
     struct Task *parent;
+    BOOL library;       /* counted in ctx->num_lib_children */
     ULONG handler_port[2];              /* the creator's pair (M68KTaskState), which native copies with pr_ConsoleTask and pr_FileSystemTask */
     struct MsgPort *handler_native[2];
 };
@@ -2072,6 +2123,8 @@ static LONG child_entry(void)
     }
     m68k_input_task_end(ctx);
     ctx->num_children--;
+    ctx->num_lib_children -= ch->library;
+    library_children_stop(ctx);
     {
         struct M68KTaskState *ts = m68k_ts_find(ctx, FindTask(NULL));
 
@@ -2221,6 +2274,7 @@ struct M68KExecTask
     ULONG task, entry, final, sp;
     BOOL stopped;                       /* read atomically by the unlocked I/O poller */
     BOOL entered, removal_safe, done;   /* under the program lock */
+    BOOL library;                       /* counted in ctx->num_lib_children */
     ULONG removers;
     struct Task *native;               /* set on detachment until teardown */
     struct M68KExecTask *next;
@@ -2453,6 +2507,8 @@ static LONG exec_task_entry(void)
     else if (run->native)
         exec_task_unlink(ctx, run);
     ctx->num_children--;
+    ctx->num_lib_children -= run->library;
+    library_children_stop(ctx);
     me->tc_UserData = NULL;
     run->done = TRUE;
     if (!run->removers)
@@ -2628,13 +2684,13 @@ IPTR m68k_exec_AddTask(struct M68KEmuContext *ctx, ULONG task, ULONG entry, ULON
                  !memchr(ctx->mem + name, 0, ctx->mem_size - name)))
         return 0;
 
-    run = (struct M68KExecTask *)AllocVec(sizeof(*run), MEMF_CLEAR);
-    if (!run)
+    if (!child_memory(ctx) || !(run = (struct M68KExecTask *)AllocVec(sizeof(*run), MEMF_CLEAR)))
         return 0;
     run->ctx = ctx;
     run->entry = entry;
     run->final = final;
     run->sp = sp;
+    run->library = library_code(ctx, entry);
 
     /* FindTask resolves the 68k task name through the registry. The wrapper
        keeps a DOS name through its own exit, after the registry is gone. */
@@ -2647,11 +2703,13 @@ IPTR m68k_exec_AddTask(struct M68KEmuContext *ctx, ULONG task, ULONG entry, ULON
         { TAG_DONE, 0 }
     };
     ctx->num_children++;
+    ctx->num_lib_children += run->library;
     m68k_context_hold(ctx);
     p = CreateNewProc(tags);
     if (!p)
     {
         ctx->num_children--;
+        ctx->num_lib_children -= run->library;
         FreeVec(run);
         m68k_context_release(ctx);
         return 0;
@@ -2864,7 +2922,7 @@ static IPTR create_proc(struct M68KEmuContext *ctx, void *cpu, ULONG state,
             ctx->seg_start = ss;
         }
     }
-    if (!ch->entry || !m68k_in_mem(ctx, ch->entry, 2) || !(ch->stack = M68KEmu_HeapAlloc(ctx, ch->stacksize, 0)))
+    if (!ch->entry || !m68k_in_mem(ctx, ch->entry, 2) || !child_memory(ctx) || !(ch->stack = M68KEmu_HeapAlloc(ctx, ch->stacksize, 0)))
     {
         if (ctx->trace_calls || ctx->trace_end)
         {
@@ -2900,6 +2958,8 @@ static IPTR create_proc(struct M68KEmuContext *ctx, void *cpu, ULONG state,
     t[n].ti_Tag = TAG_DONE;
     /* counted before it runs: the parent may return first */
     ctx->num_children++;
+    ch->library = library_code(ctx, ch->entry);
+    ctx->num_lib_children += ch->library;
     m68k_context_hold(ctx);
     p = CreateNewProc(t);
     FreeVec(name);
@@ -2911,6 +2971,7 @@ static IPTR create_proc(struct M68KEmuContext *ctx, void *cpu, ULONG state,
     if (!p)
     {
         ctx->num_children--;
+        ctx->num_lib_children -= ch->library;
         m68k_context_release(ctx);
         if (dir_dup)  UnLock(dir_dup);
         if (home_dup) UnLock(home_dup);

@@ -87,6 +87,7 @@ struct M68KEmuContext {
     APTR native_procs[8];
     struct M68KTaskState orphan;
     LONG num_children;
+    LONG num_lib_children;
     UWORD num_shadows;
     struct M68KIoMap ioreqs[M68KEMU_MAX_IOREQS];
     struct M68KChild *held_children;
@@ -108,6 +109,11 @@ struct M68KEmuContext {
         UBYTE exec_task;
     } shadow_map[M68KEMU_MAX_SHADOWS];
 };
+
+/* the program's library tasks: see test_library_children.c */
+static BOOL library_code(struct M68KEmuContext *ctx, ULONG entry) { (void)ctx; (void)entry; return FALSE; }
+static BOOL child_memory(struct M68KEmuContext *ctx) { (void)ctx; return TRUE; }
+static void library_children_stop(struct M68KEmuContext *ctx) { (void)ctx; }
 
 /* where the test puts things in the program's memory */
 #define ROOT      0x800u    /* the first Process */

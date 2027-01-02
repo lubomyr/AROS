@@ -247,6 +247,7 @@ static LONG setup_and_execute(struct M68KEmuContext *ctx, ULONG entry,
     m68k_wbstartup_done(ctx);
     if (ctx->eng_refused)                               /* found when the program's CPU was made */
         refused = TRUE;
+    m68k_program_done(ctx);
     m68k_context_release(ctx);
     if (refused)
         SetIoErr(ERROR_INVALID_RESIDENT_LIBRARY);       /* M68KEMU_CPU asked for what is not there */
@@ -309,6 +310,7 @@ static LONG setup_and_execute(struct M68KEmuContext *ctx, ULONG entry,
 
     if (ctx->eng_refused)
         refused = TRUE;
+    m68k_program_done(ctx);
     m68k_context_release(ctx);
     if (refused)
         SetIoErr(ERROR_INVALID_RESIDENT_LIBRARY);

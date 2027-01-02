@@ -452,6 +452,10 @@ struct M68KEmuContext
     LONG    forbid;             /* Forbid() nesting of the task holding it */
     LONG    disable;            /* Disable() nesting: no vertical blank meanwhile */
     LONG    num_children;       /* the program's processes still running */
+    LONG    num_lib_children;   /* ... and those of them that run a 68k library's code */
+    BOOL    main_done;          /* the program itself has returned */
+    ULONG   lib_image[128];     /* first hunks of the 68k libraries loaded from disk */
+    UWORD   num_lib_images;
     struct M68KExecTask *detached;  /* stopped runners without a Task shadow */
     LONG    alive;              /* tasks and native programs that still use the context */
     BOOL    faulted;            /* the program stopped on an error: its processes end too */
@@ -767,6 +771,7 @@ void  m68k_ts_drop(struct M68KEmuContext *ctx);
 void  m68k_context_hold(struct M68KEmuContext *ctx);
 void  m68k_context_release(struct M68KEmuContext *ctx);
 void  m68k_program_stop(struct M68KEmuContext *ctx, BOOL fault);
+void  m68k_program_done(struct M68KEmuContext *ctx);
 void  m68k_native_proc_exit(IPTR rc, IPTR data);
 APTR  m68k_gfx_own(struct M68KEmuContext *ctx, ULONG size);
 APTR  m68k_keep_forever(struct M68KEmuContext *ctx, APTR p);

@@ -822,6 +822,11 @@ test-locale-formatstring-sanitize:
 .PHONY: test-locale-formatstring test-locale-formatstring-sanitize
 
 # exec.library RawDoFmt() from 68k code: signed and unsigned arguments.
+test: test-library-children
+test-library-children:
+	CC="$(CC)" $(PYTHON) "$(TEST_DIR)/regressions/run_library_children.py"
+.PHONY: test-library-children
+
 test: test-rawdofmt-args
 
 test-rawdofmt-args:

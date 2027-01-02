@@ -142,9 +142,14 @@ struct M68KEmuContext
     struct M68KTaskState tasks[2];   /* slot 0 is the main task's */
     BOOL trace_calls, trace_end;
     LONG num_children;
+    LONG num_lib_children;
     APTR native_procs[8];
     ULONG entry_point, seg_start;
 };
+
+/* the program's library tasks: see test_library_children.c */
+static BOOL library_code(struct M68KEmuContext *ctx, ULONG entry) { (void)ctx; (void)entry; return FALSE; }
+static BOOL child_memory(struct M68KEmuContext *ctx) { (void)ctx; return TRUE; }
 
 struct FakeCpu { ULONG d[8]; };
 static struct M68KEmuContext ctx;

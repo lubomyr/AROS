@@ -215,6 +215,7 @@ struct M68KEmuContext {
     BOOL trace_end;
     BOOL faulted;
     LONG num_children;
+    LONG num_lib_children;
     struct M68KChild *held_children;
     struct M68KHoldWaiter *hold_exiting;
     APTR native_procs[8];
@@ -248,6 +249,11 @@ struct M68KEmuContext {
     struct M68KTaskState orphan;
     struct MinList more_tasks;
 };
+
+/* the program's library tasks: see test_library_children.c */
+static BOOL library_code(struct M68KEmuContext *ctx, ULONG entry) { (void)ctx; (void)entry; return FALSE; }
+static BOOL child_memory(struct M68KEmuContext *ctx) { (void)ctx; return TRUE; }
+static void library_children_stop(struct M68KEmuContext *ctx) { (void)ctx; }
 
 struct FakeCpu {
     ULONG d[8];

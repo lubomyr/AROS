@@ -162,6 +162,12 @@ static ULONG m68k_library_abandon(struct M68KEmuContext *ctx, ULONG entry, ULONG
 {
     if (region)
         M68KEmu_HeapFree(ctx, region, total);
+    for (UWORD i = ctx->num_lib_images; i--;)
+        if (ctx->lib_image[i] == entry)
+        {
+            ctx->lib_image[i] = ctx->lib_image[--ctx->num_lib_images];
+            break;
+        }
     M68KEmu_FreeImage(ctx, entry);
     return 0;
 }
@@ -440,6 +446,9 @@ ULONG M68KEmu_LoadM68KLibrary(struct M68KEmuContext *ctx, const char *name, ULON
         m68k_log(ctx, "68k library %s is not a usable hunk file", name);
         return 0;
     }
+    /* before its init, which can start tasks already */
+    if (ctx->num_lib_images < sizeof(ctx->lib_image) / sizeof(ctx->lib_image[0]))
+        ctx->lib_image[ctx->num_lib_images++] = entry;
 
     /* Scan the hunks of the library for M68K_RTC_MATCHWORD (0x4AFC), in
        their order: the Resident can live in its data hunk. The hunks are

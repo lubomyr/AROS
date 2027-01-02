@@ -12,6 +12,8 @@ static unsigned live_library_tables;
 
 struct LibraryRecordFixture
 {
+    ULONG lib_image[128]{};   /* loaded images, for the program's end */
+    UWORD num_lib_images{};
 #include "library_record_members.inc"
     bool fail_library_allocation = false;
 
