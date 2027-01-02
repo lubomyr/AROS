@@ -1,5 +1,5 @@
 /*
-    Copyright (C) 2026, The AROS Development Team. All rights reserved.
+    Copyright (C) 2026-2027, The AROS Development Team. All rights reserved.
 
     m68kemu_offsets.h — Named constants for m68k struct offsets, opcodes,
     and hardware constants used throughout the m68kemu codebase.
@@ -256,6 +256,8 @@
 /* ── FileInfoBlock offsets (m68k) ────────────────────────────────── */
 
 #define M68K_DOSBASE_ROOT           34
+#define M68K_DOSBASE_TIMEREQ        58
+#define M68K_TIMEREQUEST_SIZE       40
 #define M68K_FIB_DISKKEY            0
 #define M68K_FIB_DIRENTRYTYPE       4
 #define M68K_FIB_FILENAME           8

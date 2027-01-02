@@ -177,6 +177,7 @@ static BPTR SelectOutput(BPTR fh) {struct Process *me=(struct Process *)current;
 #pragma GCC diagnostic pop
 static int m68kemu_thunks_exec[1],m68kemu_thunks_exec_gen[1],m68kemu_thunks_dos[1],m68kemu_thunks_dos_gen[1];
 static const ULONG m68kemu_thunks_exec_count=1,m68kemu_thunks_exec_gen_count=1,m68kemu_thunks_dos_count=1,m68kemu_thunks_dos_gen_count=1;
+#define m68k_dos_timereq_out(ctx, base) ((void)(base))
 static ULONG M68KEmu_SetupLibBase(struct M68KEmuContext *ctx,int id,const char *name,ULONG max,
                                  const void *a,ULONG b,const void *c,ULONG d) {
     (void)ctx;(void)name;(void)max;(void)a;(void)b;(void)c;(void)d;return id?0x300:execbase_fail?0:0x80;

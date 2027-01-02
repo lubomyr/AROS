@@ -1,5 +1,5 @@
 /*
-    Copyright (C) 2026, The AROS Development Team. All rights reserved.
+    Copyright (C) 2026-2027, The AROS Development Team. All rights reserved.
 
     m68kemu.library — RunHunk / RunFile entry points
 */
@@ -53,12 +53,13 @@ static LONG setup_and_execute(struct M68KEmuContext *ctx, ULONG entry,
         return -1;
 
     /* Set up fake dos.library base (lib_id=1) */
-    M68KEmu_SetupLibBase(ctx, 1, "dos.library",
-                          M68KEMU_MAX_LVO,
-                          m68kemu_thunks_dos,
-                          m68kemu_thunks_dos_count,
-                          m68kemu_thunks_dos_gen,
-                          m68kemu_thunks_dos_gen_count);
+    m68k_dos_timereq_out(ctx,
+        M68KEmu_SetupLibBase(ctx, 1, "dos.library",
+                              M68KEMU_MAX_LVO,
+                              m68kemu_thunks_dos,
+                              m68kemu_thunks_dos_count,
+                              m68kemu_thunks_dos_gen,
+                              m68kemu_thunks_dos_gen_count));
 
     /* Write SysBase pointer at address 4 (AbsExecBase) */
     m68k_write32(ctx, 4, m68k_sysbase);

@@ -832,6 +832,11 @@ test-prop-knob:
 	CC="$(CC)" $(PYTHON) "$(TEST_DIR)/regressions/run_prop_knob.py"
 .PHONY: test-prop-knob
 
+test: test-dos-timereq
+test-dos-timereq:
+	CC="$(CC)" $(PYTHON) "$(TEST_DIR)/regressions/run_dos_timereq.py"
+.PHONY: test-dos-timereq
+
 test: test-rawdofmt-args
 
 test-rawdofmt-args:

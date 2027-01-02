@@ -832,6 +832,7 @@ void  m68k_own_rps_freed(struct M68KEmuContext *ctx, ULONG start, ULONG end);
 void  m68k_own_rps_cleanup(struct M68KEmuContext *ctx);
 ULONG m68k_own_font_of(struct M68KEmuContext *ctx, const void *native);
 void  m68k_dosinfo_out(struct M68KEmuContext *ctx);
+void  m68k_dos_timereq_out(struct M68KEmuContext *ctx, ULONG dosbase);
 BOOL  m68k_is_own_font(struct M68KEmuContext *ctx, const void *native);
 void  m68k_own_fonts_freed(struct M68KEmuContext *ctx, ULONG start, ULONG end);
 void  m68k_own_fonts_cleanup(struct M68KEmuContext *ctx);

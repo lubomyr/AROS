@@ -1589,7 +1589,8 @@ static struct Device *timer_base(struct M68KEmuContext *ctx)
     for (i = 0; i < M68KEMU_MAX_IOREQS; i++)
         if (ctx->ioreqs[i].native && ctx->ioreqs[i].kind == DEV_TIMER)
             return ctx->ioreqs[i].native->io_Device;
-    return NULL;
+    /* called through DosLibrary->dl_TimeReq, with nothing opened */
+    return DOSBase && DOSBase->dl_TimeReq ? DOSBase->dl_TimeReq->tr_node.io_Device : NULL;
 }
 
 static void tv_get(struct M68KEmuContext *ctx, ULONG a, struct timeval *tv)
@@ -1706,6 +1707,31 @@ static ULONG dev_ahi_funcs(void)
 {
     memcpy(dev_ahi_tab + 2, m68k_ahi_tab, sizeof(m68k_ahi_tab));
     return 2 + M68K_AHI_FUNCS;
+}
+
+/* DosLibrary->dl_TimeReq: the request dos.library opened timer.device with.
+   C libraries take the device from there for ReadEClock() and GetSysTime(). */
+void m68k_dos_timereq_out(struct M68KEmuContext *ctx, ULONG dosbase)
+{
+    struct Device *native = timer_base(ctx);
+    ULONG devbase, mreq;
+
+    if (!dosbase || !native)
+        return;
+    devbase = M68KEmu_FindLibBase(ctx, "timer.device");
+    if (!devbase)
+        devbase = M68KEmu_SetupDeviceOrResource(ctx, "timer.device", 16, dev_timer_tab,
+                                                sizeof(dev_timer_tab) / sizeof(dev_timer_tab[0]));
+    mreq = devbase ? M68KEmu_HeapAlloc(ctx, M68K_TIMEREQUEST_SIZE, MEMF_CLEAR) : 0;
+    if (mreq)
+    {
+        m68k_write16(ctx, devbase + M68K_LIB_VERSION,  native->dd_Library.lib_Version);
+        m68k_write16(ctx, devbase + M68K_LIB_REVISION, native->dd_Library.lib_Revision);
+        ctx->mem[mreq + IO_MSGTYPE] = NT_REPLYMSG;
+        m68k_write16(ctx, mreq + IO_MSGLENGTH, M68K_TIMEREQUEST_SIZE);
+        m68k_write32(ctx, mreq + IO_DEVICE, devbase);
+    }
+    m68k_write32(ctx, dosbase + M68K_DOSBASE_TIMEREQ, mreq);
 }
 
 /* exec -444: OpenDevice(A0=name, D0=unit, A1=ioRequest, D1=flags) -> D0 error */
