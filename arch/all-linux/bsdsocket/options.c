@@ -1,5 +1,5 @@
 /*
-    Copyright (C) 2026, The AROS Development Team. All rights reserved.
+    Copyright (C) 2026-2027, The AROS Development Team. All rights reserved.
 
     Desc: Socket options and IoctlSocket().
 */
@@ -243,12 +243,12 @@ AROS_LH3(int, IoctlSocket,
         return -1;
 
     /*
-     * The argument is a long to some and an int to others, and the size is in
-     * the number of the request.
+     * The requests are numbered as if they took a long, but the argument is an
+     * int, as in AROSTCP: that is what programs pass. The other half of a long
+     * can be whatever comes next to it in memory.
      */
-#define ARGSIZE ((request >> 16) & 0x1FFF)
-#define GETARG  (ARGSIZE == 8 ? *(QUAD *)argp != 0 : *(LONG *)argp != 0)
-#define PUTARG(x) do { if (ARGSIZE == 8) *(QUAD *)argp = (x); else *(LONG *)argp = (x); } while (0)
+#define GETARG  (*(LONG *)argp != 0)
+#define PUTARG(x) (*(LONG *)argp = (x))
 
     if (group == 'f')
     {
@@ -274,7 +274,7 @@ AROS_LH3(int, IoctlSocket,
         case 124:   /* FIOSETOWN: signals go to who opened the library */
             return 0;
         case 123:   /* FIOGETOWN */
-            if (ARGSIZE == sizeof(APTR))
+            if (((request >> 16) & 0x1FFF) == sizeof(APTR))
                 *(APTR *)argp = s->owner ? s->owner->task : NULL;
             else
                 *(LONG *)argp = 0;
