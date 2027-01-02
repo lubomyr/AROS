@@ -362,6 +362,8 @@ struct M68KEmuContext
     struct Library *ahi_base;       /* ahi.device while the program has it open (m68kemu_ahi.c) */
     struct M68KAhiCtrl *ahi_ctrls;
     struct M68KAhiRequester *ahi_requesters;
+    struct Library *mpega_base;     /* the native mpega.library (m68kemu_mpega.c) */
+    struct M68KMpega *mpega_streams;
     struct M68KChild *held_children; /* exited children awaiting their own I/O */
     struct M68KHoldWaiter *hold_exiting; /* children inside m68k_ts_drop() taking holds */
     struct MsgPort *retired_twins;  /* disarmed port twins kept until context teardown */
@@ -974,6 +976,8 @@ void   m68k_heap_track_del(struct M68KEmuContext *ctx, ULONG blk);
 BOOL   M68KEmu_HeapIsExact(const struct M68KEmuContext *ctx, ULONG addr, ULONG size);
 BOOL   M68KEmu_HeapFreeExact(struct M68KEmuContext *ctx, ULONG addr, ULONG size);
 ULONG  m68k_socket_open(struct M68KEmuContext *ctx, const char *name);   /* m68kemu_socket.c */
+ULONG  m68k_mpega_open(struct M68KEmuContext *ctx, UWORD version);       /* m68kemu_mpega.c */
+void   m68k_mpega_cleanup(struct M68KEmuContext *ctx);
 BOOL   m68k_socket_task_open(struct M68KEmuContext *ctx);
 void   m68k_socket_task_close(struct M68KEmuContext *ctx);
 void   m68k_socket_task_end(struct M68KEmuContext *ctx, struct M68KTaskState *ts);   /* m68kemu_socket.c */

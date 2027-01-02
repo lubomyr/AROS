@@ -54,6 +54,7 @@ void m68k_gil_unhold(M68KEmuContext *ctx)
 }
 /* not used by this fixture */
 void m68k_ahi_cleanup(M68KEmuContext *, BOOL) {}
+void m68k_mpega_cleanup(M68KEmuContext *) {}
 void m68k_own_fonts_cleanup(M68KEmuContext *) {}
 void m68k_own_fonts_freed(M68KEmuContext *, ULONG, ULONG) {}
 void m68k_area_twins_freed(M68KEmuContext *, ULONG, ULONG) {}

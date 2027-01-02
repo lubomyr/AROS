@@ -216,6 +216,7 @@ static ULONG M68KEmu_Call68k(M68KEmuContext *ctx, void *, ULONG entry, const ULO
 /* The loader calls the loggers before the runner places their bodies. */
 void m68k_log(M68KEmuContext *ctx, const char *fmt, ...);
 void m68k_log_info(M68KEmuContext *ctx, const char *fmt, ...);
+static ULONG m68k_mpega_open(M68KEmuContext *, UWORD) { return 0; }
 #include "library_loading.inc"
 
 static ULONG execute_tail(M68KEmuContext &ctx)

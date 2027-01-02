@@ -298,6 +298,7 @@ void M68KEmu_DestroyContext(struct M68KEmuContext *ctx)
 {
     if (!ctx) return;
     m68k_ahi_cleanup(ctx, FALSE);
+    m68k_mpega_cleanup(ctx);
     m68k_input_cleanup(ctx);
     m68k_audio_cleanup(ctx);
     m68k_devices_cleanup(ctx);

@@ -112,6 +112,8 @@ static STRPTR FilePart(STRPTR path)
 }
 
 #include "constants.inc"
+using BOOL = int;
+static ULONG m68k_mpega_open(M68KEmuContext *, UWORD) { return 0; }
 #include "functions.inc"
 
 static unsigned checks;

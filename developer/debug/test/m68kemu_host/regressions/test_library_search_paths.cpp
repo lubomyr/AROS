@@ -350,6 +350,7 @@ struct TestCPU { const char *name; ULONG version; };
 #define THUNK_PTR(n) (static_cast<TestCPU *>(cpu)->name)
 #define THUNK_D(n) (static_cast<TestCPU *>(cpu)->version)
 #define THUNK_A(n) (ctx->m68k_sysbase)
+static ULONG m68k_mpega_open(M68KEmuContext *, UWORD) { return 0; }
 #include "open_library.inc"
 #undef THUNK_A
 #undef THUNK_D

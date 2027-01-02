@@ -416,6 +416,7 @@ static ULONG M68KEmu_LoadM68KLibrary(struct M68KEmuContext *ctx, const char *nam
 }
 
 static STRPTR FilePart(STRPTR name) { return name; }
+static ULONG m68k_mpega_open(struct M68KEmuContext *ctx, UWORD version) { (void)ctx; (void)version; return 0; }
 #include "exec_library.inc"
 
 static unsigned checks, failed;

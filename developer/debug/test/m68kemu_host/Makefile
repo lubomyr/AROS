@@ -1281,6 +1281,18 @@ test-paula-in-step-sanitize:
 
 .PHONY: test-paula-in-step test-paula-in-step-sanitize
 
+# mpega.library for 68k programs: ordinary fixture in test, sanitizer optional.
+MPEGA_BRIDGE_ARGS ?=
+test: test-mpega-bridge
+
+test-mpega-bridge:
+	$(PYTHON) "$(TEST_DIR)/regressions/run_mpega_bridge.py" --cc "$(CC)" $(MPEGA_BRIDGE_ARGS)
+
+test-mpega-bridge-sanitize:
+	$(PYTHON) "$(TEST_DIR)/regressions/run_mpega_bridge.py" --cc "$(CC)" --sanitize $(MPEGA_BRIDGE_ARGS)
+
+.PHONY: test-mpega-bridge test-mpega-bridge-sanitize
+
 # bsdsocket.library for 68k programs, TCP subset: ordinary fixture in test, sanitizer optional.
 
 # IPv4 bsdsocket.library for 68k programs: ordinary fixtures in test, sanitizers optional.

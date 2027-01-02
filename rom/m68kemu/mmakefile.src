@@ -60,6 +60,7 @@ M68KEMU_FILES := \
     m68kemu_ahi \
     m68kemu_boopsi \
     m68kemu_socket \
+    m68kemu_mpega \
     m68kemu_thunks_gen
 
 M68KEMU_CXXFILES := \

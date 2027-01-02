@@ -103,6 +103,7 @@ static STRPTR FilePart(STRPTR path)
 static void bug(const char *format, ...)
 { (void)format; }
 
+static ULONG m68k_mpega_open(struct M68KEmuContext *ctx, UWORD version) { (void)ctx; (void)version; return 0; }
 #include "thunks.inc"
 
 static void put32(ULONG at, ULONG value)

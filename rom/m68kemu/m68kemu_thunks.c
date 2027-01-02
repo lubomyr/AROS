@@ -247,7 +247,9 @@ static IPTR open_library(struct M68KEmuContext *ctx, void *cpu, UWORD version)
     struct M68KTaskState *ts = m68k_ts(ctx);
     if (!name) return 0;
 
-    ULONG base = M68KEmu_OpenLibrary(ctx, name);
+    /* the native mpega.library only if it is new enough, else the program's own */
+    BOOL mpega = strcmp((const char *)FilePart((STRPTR)name), "mpega.library") == 0;
+    ULONG base = mpega ? m68k_mpega_open(ctx, version) : M68KEmu_OpenLibrary(ctx, name);
     if (base)
     {
         if (m68k_read16(ctx, base + M68K_LIB_VERSION) < version)

@@ -15,6 +15,7 @@ static ULONG M68KEmu_OpenLibrary(M68KEmuContext *, const char *) { return 0; }
 static ULONG m68k_open_class_library(M68KEmuContext *, const char *, UWORD) { return 0; }
 static BOOL m68k_socket_task_open(M68KEmuContext *) { return FALSE; }
 
+static ULONG m68k_mpega_open(M68KEmuContext *, UWORD) { return 0; }
 #include "library_lookup.inc"
 #include "library_cleanup.inc"
 
