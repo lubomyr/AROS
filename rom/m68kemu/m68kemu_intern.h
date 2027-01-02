@@ -1,5 +1,5 @@
 /*
-    Copyright (C) 2026, The AROS Development Team. All rights reserved.
+    Copyright (C) 2026-2027, The AROS Development Team. All rights reserved.
     m68kemu.library internals — full containment memory model
 */
 #ifndef M68KEMU_INTERN_H
@@ -15,6 +15,7 @@
 #include "m68kemu_engine.h"            /* the interface of the optional engine (m68kemu_engine.c) */
 
 struct TextFont;
+struct Window;
 
 struct M68KEmuLibBase
 {
@@ -140,6 +141,7 @@ struct M68KTaskState
     void   *nest_cpu[M68KEMU_MAX_NEST];   /* CPUs for calls from native code into 68k code */
     UWORD   nest_depth;
     ULONG   cb_sp;                        /* 68k stack for a call with no 68k caller, 0: the shared one */
+    struct WindowClose *window_dispose;  /* current window destructor on this task */
     struct { ULONG m68k; APTR native; APTR obj; } msgstack[16];   /* methods passed to 68k dispatchers */
     UWORD   msgdepth;
     struct { APTR cl; ULONG obj; UWORD depth; } gnewstack[16];   /* guest NewObjectA requests */
@@ -304,7 +306,8 @@ struct M68KEmuContext
 
     /* m68k Gadget <-> native copy (AddGList & co translate the list) */
     #define M68KEMU_MAX_GADGETS 256
-    struct { ULONG m68k; APTR native; UWORD gt; UWORD flags; ULONG msi; UWORD msi_maxc; STRPTR msi_buffer, msi_undo; APTR text; } gadmap[M68KEMU_MAX_GADGETS];  /* gt: GadTools kind + 1, GadTools owns the native one; flags: the state both had last; text: the GadgetText made here for a GadTools one */
+    /* first and children describe the native prefix of a GadTools mirror. */
+    struct { ULONG m68k; APTR native; struct Gadget *first; UWORD children, gt, flags; ULONG msi; UWORD msi_maxc; STRPTR msi_buffer, msi_undo; APTR text; } gadmap[M68KEMU_MAX_GADGETS];  /* gt: GadTools kind + 1, GadTools owns the native one; flags: the state both had last; text: the GadgetText made here for a GadTools one */
     ULONG   num_gadmap;
     struct GTLabels *gt_labels; /* attached listview copies in gfx_owned */
     UWORD   num_requesters;     /* classic Requester twins in the shadow map */
@@ -327,25 +330,35 @@ struct M68KEmuContext
         ULONG m68k;
         struct IORequest *native;
         UBYTE kind;
+        BOOL refused; /* a local refusal has no io_Actual to copy */
         BOOL pending;
-        /* A native operation or its final reply is outstanding. */
+        /* A native operation or a reply (including a local one) is outstanding. */
         BOOL queued;
+        /* Native result collected without copying it to the program. */
+        BOOL result_pending;
         /* Native I/O wait, or the independent copy-out hold. */
         BOOL waiting;
+        ULONG waiters; /* WaitIO and DoIO callers pin the binding even after the first collection. */
         /* True while the bridge holds this request across a call that can
            release the program lock (Paula attach, holder check, free or close). */
         BOOL draining;
         /* A close has deferred this binding; a peer cannot submit on it. */
         BOOL close_deferred;
         BOOL lost_process_port; /* DOS can reclaim the reply destination */
-        BOOL retry_reply_port;  /* no usable port at OpenDevice: look again at each send */
+        BOOL retry_reply_port;  /* Retry the program port after detach or private queue fallback. */
+        BOOL private_clip;      /* the clip ID is only in the native request */
         struct Task *submitter;
         struct Task *departed;  /* exiting child that left this slot outstanding */
         struct MsgPort *ownport;
         struct M68KIoMap *audio_owner;
         APTR  samples;          /* ahi.device: CMD_WRITE data in the host's byte order */
         ULONG samples_size;
+        struct M68KIoMap *copy_owner; /* open that a non-audio copy shares */
+        ULONG open_device, open_unit; /* program values published at open */
+        APTR console_window; /* native Window retained by a console open */
+        ULONG console_window_addr; /* program Window address for cu_Window */
     } ioreqs[M68KEMU_MAX_IOREQS];
+    UWORD num_console_units;
     struct Library *ahi_base;       /* ahi.device while the program has it open (m68kemu_ahi.c) */
     struct M68KAhiCtrl *ahi_ctrls;
     struct M68KAhiRequester *ahi_requesters;
@@ -558,10 +571,15 @@ struct M68KEmuContext
         BPTR  curdir_native;
         BPTR  homedir_native;          /* pr_HomeDir as last given to the program */
         UBYTE exec_task;               /* program-owned Task backed by a native Process */
+        UBYTE program_window;         /* opened through an OpenWindow vector */
+        UBYTE userport;               /* copy of a window's own port */
+        UBYTE idcmp_owed;             /* published, gadget state not copied back yet */
+        ULONG idcmp_port;             /* IntuiMessage linked on this program port */
         ULONG child_stack_lower, child_stack_upper;   /* a 68k child's allocated stack */
     } shadow_map[M68KEMU_MAX_SHADOWS];
     UWORD num_shadows;
 
+    struct IntuiMessage *publishing;   /* protects requester gadgets during conversion */
     struct M68KSysRequestText *sysrequest_texts;
 
     /* Native MsgPorts created by CreateMsgPort() in this context, tracked
@@ -694,10 +712,18 @@ void  m68k_child_hold_clear(struct M68KEmuContext *ctx, ULONG slot);
 void  m68k_child_holds_cleanup(struct M68KEmuContext *ctx, BOOL free_mem);
 BOOL m68k_devices_busy(const struct M68KEmuContext *ctx);
 void  m68k_devices_cleanup(struct M68KEmuContext *ctx);
+BOOL  m68k_console_close_window(struct M68KEmuContext *ctx, const void *window);
+BOOL  m68k_console_unit_create(struct M68KEmuContext *ctx, struct M68KIoMap *m);
+void  m68k_console_unit_out(struct M68KEmuContext *ctx, const struct M68KIoMap *m);
+void  m68k_console_unit_free(struct M68KEmuContext *ctx, struct M68KIoMap *m);
+void  m68k_console_refresh(struct M68KEmuContext *ctx);
 void  m68k_input_init(struct M68KEmuContext *ctx);
 void  m68k_input_task_end(struct M68KEmuContext *ctx);
 void  m68k_input_cleanup(struct M68KEmuContext *ctx);
-BOOL  m68k_release_audio_copy(struct M68KEmuContext *ctx, struct M68KIoMap *m);
+void  m68k_gt_disp_cleanup(struct M68KEmuContext *ctx);
+BOOL  m68k_release_copy(struct M68KEmuContext *ctx, struct M68KIoMap *m);
+BOOL  m68k_devices_detach_port(struct M68KEmuContext *ctx, struct MsgPort *port);
+BOOL  m68k_devices_need_window(const struct M68KEmuContext *ctx, const struct Window *w);
 void  m68k_watchdog_start(struct M68KEmuContext *ctx);
 void  m68k_log(struct M68KEmuContext *ctx, const char *fmt, ...);
 void  m68k_log_info(struct M68KEmuContext *ctx, const char *fmt, ...);
@@ -710,6 +736,7 @@ BOOL  M68KEmu_CallBlitNode(struct M68KEmuContext *ctx, void *outer_cpu, ULONG en
 void  M68KEmu_ServiceWaitIRQs(struct M68KEmuContext *ctx, void *cpu);
 BOOL  M68KEmu_PrepareInputCallback(struct M68KEmuContext *ctx);
 BOOL  M68KEmu_CallInputCallback(struct M68KEmuContext *ctx, ULONG entry, const ULONG regs[15], ULONG *result);
+BOOL  M68KEmu_CallSlider(struct M68KEmuContext *ctx, ULONG entry, ULONG gadget, WORD level, ULONG *result);
 void  M68KEmu_FreeInputCallback(struct M68KEmuContext *ctx);
 void  m68k_ahi_cleanup(struct M68KEmuContext *ctx, BOOL locked);
 ULONG m68k_ahi_sample_unit(ULONG type);
@@ -770,7 +797,11 @@ ULONG m68k_port_wait(struct M68KEmuContext *ctx, ULONG mport);
 void  m68k_deliver(struct M68KEmuContext *ctx, ULONG mport, ULONG mmsg, UBYTE type);
 struct MsgPort *m68k_port_twin(struct M68KEmuContext *ctx, ULONG mport, BOOL *own);
 BOOL  m68k_port_has_twin(struct M68KEmuContext *ctx, ULONG mport);
+BOOL  m68k_port_is_twin(const struct M68KEmuContext *ctx, const struct MsgPort *port);
 void  m68k_port_twin_pin(struct M68KEmuContext *ctx, struct MsgPort *port);
+BOOL  m68k_idcmp_delete(struct M68KEmuContext *ctx, struct MsgPort *port);
+BOOL  m68k_window_detach(struct M68KEmuContext *ctx, struct Window *w, BOOL closing,
+                         struct MsgPort **released, struct MsgPort **kept);
 void  m68k_port_twins_freed(struct M68KEmuContext *ctx, ULONG start, ULONG end);
 void  m68k_late_draw(struct M68KEmuContext *ctx);
 void  m68k_area_twins_freed(struct M68KEmuContext *ctx, ULONG start, ULONG end);
@@ -950,6 +981,7 @@ ULONG  M68KEmu_HeapAvail(struct M68KEmuContext *ctx, ULONG reqs);
 
 struct BitMap *m68k_bitmap_in(struct M68KEmuContext *ctx, ULONG mb, struct BitMap *scratch);
 void m68k_userports_out(struct M68KEmuContext *ctx);
+BOOL m68k_ioreq_known(const struct M68KEmuContext *ctx, ULONG addr);
 struct BitMap *m68k_bitmap_checked(struct M68KEmuContext *ctx, ULONG mb, struct BitMap *scratch);
 BOOL m68k_bitmap_classic_planar(const struct BitMap *bm);
 BOOL m68k_bitmap_snapshot(struct M68KEmuContext *ctx, ULONG *planes, ULONG *planesize,

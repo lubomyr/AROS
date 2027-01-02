@@ -103,6 +103,7 @@ struct M68KEmuContext {
     GADMAP_DECL
     struct GTLabels *gt_labels;
     ULONG  num_gadmap, num_menumap;
+    struct IntuiMessage *publishing;
 };
 
 struct FakeCpu { ULONG d[8]; ULONG a[8]; };
@@ -369,6 +370,28 @@ static struct Gadget *m68k_boopsi_gadget(struct M68KEmuContext *ctx, ULONG mg) {
 static ULONG m68k_boopsi_gadget_addr(struct M68KEmuContext *ctx, APTR native) { (void)ctx; (void)native; return 0; }
 
 static void m68k_boopsi_flags_out(struct M68KEmuContext *ctx, struct Window *w) { (void)ctx; (void)w; }
+/* No slider display function in this fixture. */
+struct GTDisplay { ULONG mirror; };
+static struct GTDisplay *gt_disp_begin(struct M68KEmuContext *ctx, const struct NewGadget *ng,
+                                      ULONG entry, struct TagItem *ti)
+{
+    (void)ctx;
+    (void)ng;
+    (void)entry;
+    (void)ti;
+    abort();
+}
+static void gt_disp_finish(struct GTDisplay *d, const struct Gadget *g)
+{
+    (void)d;
+    (void)g;
+    abort();
+}
+static void gt_disp_drop(struct M68KEmuContext *ctx, const struct Gadget *g)
+{
+    (void)ctx;
+    (void)g;
+}
 
 #include "definitions.inc"
 
@@ -501,7 +524,7 @@ int main(void)
 
     /* Root context gadget (as CreateContext() makes) */
     struct NativeGTGadget *root = calloc(1, sizeof(*root));
-    ULONG mroot = gt_mirror(&ctx, &root->g, 0, GENERIC_KIND);
+    ULONG mroot = gt_mirror(&ctx, &root->g, 0, GENERIC_KIND, 0);
     CHECK(mroot != 0, "CreateContext root mirror created");
 
     /* INTEGER_KIND with a number in the guest address range. */
@@ -679,7 +702,7 @@ int main(void)
     /* A custom integer capacity includes space for the terminator. */
     init_ctx(&ctx);
     struct NativeGTGadget *root2 = calloc(1, sizeof(*root2));
-    ULONG mroot2 = gt_mirror(&ctx, &root2->g, 0, GENERIC_KIND);
+    ULONG mroot2 = gt_mirror(&ctx, &root2->g, 0, GENERIC_KIND, 0);
     m68k_write32(&ctx, mtags + 0, GTIN_MaxChars); m68k_write32(&ctx, mtags + 4, 4);
     m68k_write32(&ctx, mtags + 8, TAG_DONE);      m68k_write32(&ctx, mtags + 12, 0);
     cpu.d[0] = INTEGER_KIND; cpu.a[0] = mroot2; cpu.a[1] = mng; cpu.a[2] = mtags;

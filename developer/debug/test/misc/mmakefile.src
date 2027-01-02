@@ -1,4 +1,4 @@
-# Copyright (C) 2016-2026, The AROS Development Team. All rights reserved.
+# Copyright (C) 2016-2027, The AROS Development Team. All rights reserved.
 
 include $(SRCDIR)/config/aros.cfg
 
@@ -10,6 +10,7 @@ FILES := \
     busyloop \
     camdtree \
     cctest \
+    cxbroker \
     frequencies \
     fsresource \
     getcpuinfo \
@@ -26,7 +27,9 @@ FILES := \
     pthreadselftest \
     pthreadspintest \
     pthreadtest \
+    pthreadtimedlocktest \
     simplepng \
+    syncatomics \
     versionlib
 
 UNIXFILES := \
