@@ -320,6 +320,11 @@ int bootstrap(int argc, char ** argv)
         km[7].ti_Data += sizeof(struct mb_mmap);
     }
 #endif
+#if defined(__linux__) && (__WORDSIZE == 64)
+    /* Less than the default is not worth it */
+    if (memSize > 256)
+        memSize = FindRAM32((size_t)memSize << 20, 256 << 20) >> 20;
+#endif
     MemoryMap[0].len = memSize << 20;
     MemoryMap[0].addr = (IPTR)AllocateRAM32((size_t)MemoryMap[0].len);
 

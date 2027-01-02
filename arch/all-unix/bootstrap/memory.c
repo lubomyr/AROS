@@ -1,5 +1,5 @@
 /*
-    Copyright (C) 1995-2026, The AROS Development Team. All rights reserved.
+    Copyright (C) 1995-2027, The AROS Development Team. All rights reserved.
 */
 
 #include <stdlib.h>
@@ -148,6 +148,29 @@ static void *AllocateLow(size_t len)
     return NULL;
 }
 #endif
+
+/*
+ * An Android application has some of its own memory below 2GB, so there can be
+ * no room for everything the user wants. Less memory is better than none there.
+ */
+size_t FindRAM32(size_t len, size_t minimum)
+{
+#ifdef FIND_LOW_MEMORY
+    size_t size;
+
+    for (size = len; size >= minimum; size -= 0x01000000UL)
+    {
+        void *ret = AllocateLow(size);
+
+        if (ret)
+        {
+            munmap(ret, size);
+            return size;
+        }
+    }
+#endif
+    return len;
+}
 
 void *AllocateRAM32(size_t len)
 {
