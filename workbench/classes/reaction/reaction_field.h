@@ -129,7 +129,15 @@ static inline void field_domain(struct gpDomain *msg, UWORD chars)
         font = msg->gpd_RPort->Font;
     if (font)
     {
-        cw = font->tf_XSize;
+        struct RastPort rp;
+
+        /* tf_XSize says little about a proportional font, and can be much
+           smaller than its digits */
+        InitRastPort(&rp);
+        SetFont(&rp, font);
+        cw = TextLength(&rp, "0", 1);
+        if (cw < font->tf_XSize)
+            cw = font->tf_XSize;
         ch = font->tf_YSize;
     }
     msg->gpd_Domain.Left   = 0;
