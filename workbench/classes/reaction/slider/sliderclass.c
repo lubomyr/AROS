@@ -61,11 +61,52 @@ AROS_UFH2(void, slider_putch_func,
 
 /******************************************************************************/
 
-static void slider_set(Class *cl, Object *o, struct opSet *msg)
+/*
+ * propgclass draws and moves the knob. It counts from 0 in 16 bits, so a
+ * wider range of levels is scaled down for it.
+ */
+#define PROP_STEPS      0xFFFE
+
+static ULONG slider_steps(struct SliderData *data)
+{
+    QUAD range = (QUAD)data->sd_Max - data->sd_Min;
+
+    if (range < 0)
+        return 0;
+    return range > PROP_STEPS ? PROP_STEPS : (ULONG)range;
+}
+
+static ULONG slider_level_to_top(struct SliderData *data)
+{
+    QUAD range = (QUAD)data->sd_Max - data->sd_Min;
+    ULONG steps = slider_steps(data), top;
+
+    if (!steps)
+        return 0;
+    top = ((QUAD)data->sd_Level - data->sd_Min) * steps / range;
+    return data->sd_Invert ? steps - top : top;
+}
+
+static LONG slider_top_to_level(struct SliderData *data, ULONG top)
+{
+    QUAD range = (QUAD)data->sd_Max - data->sd_Min;
+    ULONG steps = slider_steps(data);
+
+    if (!steps)
+        return data->sd_Min;
+    if (top > steps)
+        top = steps;
+    if (data->sd_Invert)
+        top = steps - top;
+    return data->sd_Min + (QUAD)top * range / steps;
+}
+
+/* Returns TRUE if the slider has to be drawn again */
+static BOOL slider_set(Class *cl, Object *o, struct TagItem *tags)
 {
     struct SliderData *data = INST_DATA(cl, o);
-    struct TagItem *tags = msg->ops_AttrList;
     struct TagItem *tag;
+    BOOL changed = FALSE;
 
     while ((tag = NextTagItem(&tags)))
     {
@@ -78,7 +119,10 @@ static void slider_set(Class *cl, Object *o, struct opSet *msg)
                 data->sd_Max = (LONG)tag->ti_Data;
                 break;
             case SLIDER_Level:
-                data->sd_Level = (LONG)tag->ti_Data;
+                /* a program that shows a position here must not pull the
+                 * knob out of the user's hand */
+                if (!data->sd_Dragging)
+                    data->sd_Level = (LONG)tag->ti_Data;
                 break;
             case SLIDER_Orientation:
                 data->sd_Orientation = tag->ti_Data;
@@ -90,7 +134,7 @@ static void slider_set(Class *cl, Object *o, struct opSet *msg)
                 data->sd_ShortTicks = (UWORD)tag->ti_Data;
                 break;
             case SLIDER_Invert:
-                data->sd_Invert = (BOOL)tag->ti_Data;
+                data->sd_Invert = tag->ti_Data ? TRUE : FALSE;
                 break;
             case SLIDER_LevelFormat:
                 data->sd_LevelFormat = (STRPTR)tag->ti_Data;
@@ -101,14 +145,69 @@ static void slider_set(Class *cl, Object *o, struct opSet *msg)
             case SLIDER_LevelPlace:
                 data->sd_LevelPlace = (ULONG)tag->ti_Data;
                 break;
+            default:
+                continue;
         }
+        changed = TRUE;
     }
 
     /* Clamp level to valid range */
-    if (data->sd_Level < data->sd_Min)
-        data->sd_Level = data->sd_Min;
     if (data->sd_Level > data->sd_Max)
         data->sd_Level = data->sd_Max;
+    if (data->sd_Level < data->sd_Min)
+        data->sd_Level = data->sd_Min;
+
+    return changed;
+}
+
+/* Fill prop, which has room for five, with what propgclass has to know */
+static void slider_prop_tags(struct SliderData *data, struct TagItem *prop,
+    struct TagItem *more)
+{
+    prop[0].ti_Tag  = PGA_Freedom;
+    prop[0].ti_Data = (data->sd_Orientation & SLIDER_VERTICAL) ? FREEVERT : FREEHORIZ;
+    prop[1].ti_Tag  = PGA_Total;
+    prop[1].ti_Data = slider_steps(data) + 1;
+    prop[2].ti_Tag  = PGA_Visible;
+    prop[2].ti_Data = 1;
+    prop[3].ti_Tag  = PGA_Top;
+    prop[3].ti_Data = slider_level_to_top(data);
+    /* the knob is where the user holds it */
+    if (data->sd_Dragging)
+        prop[3].ti_Tag = TAG_IGNORE;
+    prop[4].ti_Tag  = more ? TAG_MORE : TAG_DONE;
+    prop[4].ti_Data = (IPTR)more;
+}
+
+/* Take the level from the knob and tell the target about it */
+static void slider_notify(Class *cl, Object *o, struct GadgetInfo *gi, BOOL final)
+{
+    struct SliderData *data = INST_DATA(cl, o);
+    IPTR top = 0;
+    struct opGet get = { OM_GET, PGA_Top, &top };
+
+    DoSuperMethodA(cl, o, (Msg)&get);
+
+    /* levels that a scaled range cannot tell apart stay as they were set */
+    if (top != slider_level_to_top(data))
+        data->sd_Level = slider_top_to_level(data, top);
+
+    if (final || data->sd_Level != data->sd_Notified)
+    {
+        struct TagItem attrs[] =
+        {
+            { SLIDER_Level, data->sd_Level  },
+            { GA_ID,        G(o)->GadgetID  },
+            { TAG_DONE,     0               }
+        };
+        struct opUpdate notify =
+        {
+            OM_NOTIFY, attrs, gi, final ? 0 : OPUF_INTERIM
+        };
+
+        data->sd_Notified = data->sd_Level;
+        DoSuperMethodA(cl, o, (Msg)&notify);
+    }
 }
 
 /******************************************************************************/
@@ -123,6 +222,8 @@ IPTR Slider__OM_NEW(Class *cl, Object *o, struct opSet *msg)
     {
         D(bug("[Slider] OM_NEW: obj=%p\n", (Object *)retval));
         struct SliderData *data = INST_DATA(cl, (Object *)retval);
+        struct TagItem prop[5];
+        struct opSet set = { OM_SET, prop, NULL };
 
         memset(data, 0, sizeof(struct SliderData));
 
@@ -132,7 +233,11 @@ IPTR Slider__OM_NEW(Class *cl, Object *o, struct opSet *msg)
         data->sd_Level       = 0;
         data->sd_Orientation = SLIDER_HORIZONTAL;
 
-        slider_set(cl, (Object *)retval, msg);
+        slider_set(cl, (Object *)retval, msg->ops_AttrList);
+        data->sd_Notified = data->sd_Level;
+
+        slider_prop_tags(data, prop, NULL);
+        DoSuperMethodA(cl, (Object *)retval, (Msg)&set);
     }
 
     return retval;
@@ -151,8 +256,39 @@ IPTR Slider__OM_DISPOSE(Class *cl, Object *o, Msg msg)
 IPTR Slider__OM_SET(Class *cl, Object *o, struct opSet *msg)
 {
     D(bug("[Slider] OM_SET: entry\n"));
-    IPTR retval = DoSuperMethodA(cl, o, (Msg)msg);
-    slider_set(cl, o, msg);
+    IPTR retval;
+
+    if (slider_set(cl, o, msg->ops_AttrList))
+    {
+        /* OM_UPDATE comes here too, with flags after the common part */
+        struct TagItem prop[5];
+        struct opUpdate set;
+
+        slider_prop_tags(INST_DATA(cl, o), prop, msg->ops_AttrList);
+        set.MethodID     = msg->MethodID;
+        set.opu_AttrList = prop;
+        set.opu_GInfo    = msg->ops_GInfo;
+        set.opu_Flags    = msg->MethodID == OM_UPDATE ? ((struct opUpdate *)msg)->opu_Flags : 0;
+
+        retval = DoSuperMethodA(cl, o, (Msg)&set);
+    }
+    else
+        retval = DoSuperMethodA(cl, o, (Msg)msg);
+
+    /* propgclass leaves the drawing to a subclass, and programs do not look
+     * at the result of SetGadgetAttrs() */
+    if (retval && msg->ops_GInfo && OCLASS(o) == cl)
+    {
+        struct RastPort *rp = ObtainGIRPort(msg->ops_GInfo);
+
+        if (rp)
+        {
+            DoMethod(o, GM_RENDER, (IPTR)msg->ops_GInfo, (IPTR)rp, GREDRAW_REDRAW);
+            ReleaseGIRPort(rp);
+            retval = 0;
+        }
+    }
+
     return retval;
 }
 
@@ -349,6 +485,51 @@ IPTR Slider__GM_RENDER(Class *cl, Object *o, struct gpRender *msg)
 
     if (!msg->gpr_RPort && msg->gpr_GInfo)
         ReleaseGIRPort(rp);
+
+    return retval;
+}
+
+/******************************************************************************/
+
+IPTR Slider__GM_GOACTIVE(Class *cl, Object *o, struct gpInput *msg)
+{
+    struct SliderData *data = INST_DATA(cl, o);
+    IPTR retval = DoSuperMethodA(cl, o, (Msg)msg);
+
+    data->sd_Dragging = (retval == GMR_MEACTIVE);
+
+    /* a click beside the knob moves it at once and ends the input */
+    if (msg->gpi_IEvent)
+        slider_notify(cl, o, msg->gpi_GInfo, retval != GMR_MEACTIVE);
+    if (retval & GMR_VERIFY)
+        *msg->gpi_Termination = data->sd_Level;
+
+    return retval;
+}
+
+/******************************************************************************/
+
+IPTR Slider__GM_HANDLEINPUT(Class *cl, Object *o, struct gpInput *msg)
+{
+    struct SliderData *data = INST_DATA(cl, o);
+    IPTR retval = DoSuperMethodA(cl, o, (Msg)msg);
+
+    slider_notify(cl, o, msg->gpi_GInfo, retval != GMR_MEACTIVE);
+    if (retval & GMR_VERIFY)
+        *msg->gpi_Termination = data->sd_Level;
+
+    return retval;
+}
+
+/******************************************************************************/
+
+IPTR Slider__GM_GOINACTIVE(Class *cl, Object *o, struct gpGoInactive *msg)
+{
+    IPTR retval = DoSuperMethodA(cl, o, (Msg)msg);
+
+    ((struct SliderData *)INST_DATA(cl, o))->sd_Dragging = FALSE;
+    if (msg->gpgi_Abort == 1)
+        slider_notify(cl, o, msg->gpgi_GInfo, TRUE);
 
     return retval;
 }

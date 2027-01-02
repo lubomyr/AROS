@@ -39,6 +39,8 @@ struct SliderData
     UWORD           sd_Ticks;           /* Number of major tick marks */
     UWORD           sd_ShortTicks;      /* Number of minor tick marks between major ticks */
     BOOL            sd_Invert;          /* Invert direction */
+    BOOL            sd_Dragging;        /* The user holds the knob */
+    LONG            sd_Notified;        /* Level last sent to the target */
     /* Level-text rendering (SLIDER_LevelFormat / MaxLen / Place). */
     STRPTR          sd_LevelFormat;     /* printf-style format, owned by caller */
     LONG            sd_LevelMaxLen;     /* maximum chars in formatted output (incl. NUL) */
