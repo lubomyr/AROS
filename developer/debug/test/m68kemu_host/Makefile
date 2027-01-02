@@ -827,6 +827,11 @@ test-library-children:
 	CC="$(CC)" $(PYTHON) "$(TEST_DIR)/regressions/run_library_children.py"
 .PHONY: test-library-children
 
+test: test-prop-knob
+test-prop-knob:
+	CC="$(CC)" $(PYTHON) "$(TEST_DIR)/regressions/run_prop_knob.py"
+.PHONY: test-prop-knob
+
 test: test-rawdofmt-args
 
 test-rawdofmt-args:

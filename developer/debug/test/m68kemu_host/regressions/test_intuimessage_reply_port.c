@@ -418,6 +418,9 @@ static ULONG m68k_wait_sigs(struct M68KEmuContext *ctx, ULONG mask)
 }
 static void m68k_gil_release(const struct M68KEmuContext *ctx) {}
 static void m68k_gil_obtain(const struct M68KEmuContext *ctx) {}
+/* sliders: see test_prop_knob.c */
+#define gadget_prop_sync(...) ((void)0)
+#define gadgets_props_in(...) ((void)0)
 static void m68k_window_flags_in(const struct M68KEmuContext *ctx) {}
 static BOOL m68k_port_is_68k(const struct M68KEmuContext *ctx, ULONG mp) { return FALSE; }
 static ULONG m68k_port_wait(const struct M68KEmuContext *ctx, ULONG mp) { return 0; }

@@ -63,6 +63,7 @@
 
 static ULONG gadget_m68k(struct M68KEmuContext *ctx, APTR native);
 static void gadgets_sync_back(struct M68KEmuContext *ctx);
+static void gadgets_props_in(struct M68KEmuContext *ctx);
 static void gt_strinfo_sync_one(struct M68KEmuContext *ctx, ULONG i);
 static struct Gadget *gadgets_from_m68k(struct M68KEmuContext *ctx, ULONG mg, LONG n);
 static struct Image *image_from_m68k(struct M68KEmuContext *ctx, ULONG mi, int depth_left);
@@ -2806,6 +2807,7 @@ static IPTR thunk_exec_WaitPort(struct M68KEmuContext *ctx, void *cpu)
 {
     ULONG mp = THUNK_A(0);
     m68k_window_flags_in(ctx);
+    if (ctx->num_gadmap) gadgets_props_in(ctx);
     m68k_late_draw(ctx);
     if (ctx->trace_calls) bug("[m68kemu] WaitPort: m68k_port=0x%lx\n", (unsigned long)mp);
     struct MsgPort *port = (struct MsgPort *)shadow_lookup(ctx, mp);
@@ -2885,6 +2887,7 @@ static IPTR thunk_exec_GetMsg(struct M68KEmuContext *ctx, void *cpu)
 {
     ULONG mp = THUNK_A(0), mmsg;
     m68k_window_flags_in(ctx);
+    if (ctx->num_gadmap) gadgets_props_in(ctx);
     m68k_late_draw(ctx);
     struct MsgPort *port = (struct MsgPort *)shadow_lookup(ctx, mp);
     if (!port)
@@ -3066,6 +3069,7 @@ static IPTR thunk_exec_Wait_m(struct M68KEmuContext *ctx, void *cpu)
     ULONG sigs = THUNK_D(0);
 
     m68k_window_flags_in(ctx);
+    if (ctx->num_gadmap) gadgets_props_in(ctx);
     m68k_late_draw(ctx);
     const ULONG received = m68k_wait_sigs(ctx, sigs);
     m68k_console_refresh(ctx);
@@ -8547,7 +8551,7 @@ static void gadget_free_one(struct Gadget *g)
     BOOL img = (g->Flags & GFLG_GADGIMAGE) != 0;
     if ((g->GadgetType & GTYP_GTYPEMASK) == GTYP_PROPGADGET)
     {
-        if (g->GadgetRender) FreeMem(g->GadgetRender, sizeof(struct Image));
+        image_free(g->GadgetRender);
         if (g->SpecialInfo) FreeMem(g->SpecialInfo, sizeof(struct PropInfo));
     }
     else
@@ -8569,6 +8573,7 @@ static void gadget_unmap(struct M68KEmuContext *ctx, APTR native)
         if (ctx->gadmap[i].native == native)
         {
             if (ctx->gadmap[i].gt) return;      /* FreeGadgets frees it */
+            image_free(ctx->gadmap[i].old_knob);
             gadget_free_one((struct Gadget *)native);
             ctx->gadmap[i] = ctx->gadmap[--ctx->num_gadmap];
             return;
@@ -8578,6 +8583,103 @@ static void gadget_unmap(struct M68KEmuContext *ctx, APTR native)
 /* A group starts at its first native child and ends at the gadget with
    the mirror. Only the two ends are used as list arguments. Keep address
    translation (in particular IAddress) separate from list translation. */
+/* The image a program gave a proportional gadget without AUTOKNOB as its
+   knob; 0 if there is none that can be copied. */
+static ULONG prop_knob_image(struct M68KEmuContext *ctx, ULONG mg, ULONG mp)
+{
+    ULONG mi;
+
+    /* GadgetRender of such a gadget is an Image also without GFLG_GADGIMAGE */
+    if (m68k_read16(ctx, mp) & AUTOKNOB)
+        return 0;
+    mi = m68k_read32(ctx, mg + M68K_GAD_RENDER);
+    if (!mi || !m68k_in_mem(ctx, mi, 20) || (WORD)m68k_read16(ctx, mi + 8) == CUSTOMIMAGEDEPTH)
+        return 0;
+    return mi;
+}
+
+/* A program changes the size, the place and the picture of its own knob in
+   its Image. The native copy follows; Intuition may be drawing the one it
+   has, so a replaced one is kept until the next takes its place. */
+static BOOL prop_knob_in(struct M68KEmuContext *ctx, ULONG i, ULONG mi)
+{
+    struct Gadget *g = (struct Gadget *)ctx->gadmap[i].native;
+    struct Image *im = g->GadgetRender;
+    ULONG data = m68k_read32(ctx, mi + 10), next = m68k_read32(ctx, mi + 16);
+    WORD width = (WORD)m68k_read16(ctx, mi + 4), height = (WORD)m68k_read16(ctx, mi + 6);
+    WORD depth = (WORD)m68k_read16(ctx, mi + 8);
+
+    if (im && ctx->gadmap[i].knob == mi && im->Depth == depth &&
+        ctx->gadmap[i].knob_data == data && ctx->gadmap[i].knob_next == next &&
+        (!im->ImageData || (im->Width == width && im->Height == height)) &&
+        (im->ImageData || !data || depth <= 0))
+    {
+        im->Width      = width;
+        im->Height     = height;
+        im->PlanePick  = ctx->mem[mi + 14];
+        im->PlaneOnOff = ctx->mem[mi + 15];
+        return TRUE;
+    }
+    if (!(im = image_from_m68k(ctx, mi, 64)))
+        return FALSE;
+    image_free(ctx->gadmap[i].old_knob);
+    ctx->gadmap[i].old_knob = g->GadgetRender;
+    g->GadgetRender = im;
+    ctx->gadmap[i].knob = mi;
+    ctx->gadmap[i].knob_data = data;
+    ctx->gadmap[i].knob_next = next;
+    return TRUE;
+}
+
+/* The PropInfo and the knob are also one structure for a program and for
+   Intuition: a program moves its slider by writing them. What it changed
+   since the last time goes to the native copy; with out the rest comes from
+   there, all: take everything from the program. */
+static void gadget_prop_sync(struct M68KEmuContext *ctx, ULONG i, BOOL out, BOOL all)
+{
+    struct Gadget *g = (struct Gadget *)ctx->gadmap[i].native;
+    struct PropInfo *pi;
+    UWORD *native[4], flags;
+    ULONG mg = ctx->gadmap[i].m68k, mp, mi;
+
+    if (ctx->gadmap[i].gt || (g->GadgetType & GTYP_GTYPEMASK) != GTYP_PROPGADGET || !(pi = g->SpecialInfo))
+        return;
+    mp = m68k_read32(ctx, mg + M68K_GAD_SPECIAL);
+    if (!mp || !m68k_in_mem(ctx, mp, 10))
+        return;
+
+    native[0] = &pi->HorizPot;  native[1] = &pi->VertPot;
+    native[2] = &pi->HorizBody; native[3] = &pi->VertBody;
+    for (UWORD k = 0; k < 4; k++)
+    {
+        UWORD guest = m68k_read16(ctx, mp + 2 + k * 2);
+        if (all || guest != ctx->gadmap[i].prop[k])
+            *native[k] = guest;
+        else if (out && guest != *native[k])
+            m68k_write16(ctx, mp + 2 + k * 2, guest = *native[k]);
+        ctx->gadmap[i].prop[k] = guest;
+    }
+
+    mi = prop_knob_image(ctx, mg, mp);
+    flags = m68k_read16(ctx, mp) & ~KNOBHIT;
+    if (!mi || !prop_knob_in(ctx, i, mi))
+    {
+        flags |= AUTOKNOB;              /* an object or nothing: Intuition draws its own */
+        mi = 0;
+    }
+    if (((pi->Flags ^ flags) & ~KNOBHIT) != 0)
+        pi->Flags = flags | (pi->Flags & KNOBHIT);
+
+    /* Intuition leaves the place of the knob in the Image, where programs
+       that draw it themselves expect it */
+    if (mi && out && g->GadgetRender)
+    {
+        const struct Image *im = g->GadgetRender;
+        m68k_write16(ctx, mi + 0, (UWORD)im->LeftEdge);
+        m68k_write16(ctx, mi + 2, (UWORD)im->TopEdge);
+    }
+}
+
 static ULONG gadget_index(const struct M68KEmuContext *ctx, const struct Gadget *g)
 {
     ULONG i;
@@ -8654,7 +8756,7 @@ static struct Gadget *gadgets_from_m68k(struct M68KEmuContext *ctx, ULONG mg, LO
                     pi->HorizPot = m68k_read16(ctx, mp + 2);  pi->VertPot = m68k_read16(ctx, mp + 4);
                     pi->HorizBody = m68k_read16(ctx, mp + 6); pi->VertBody = m68k_read16(ctx, mp + 8);
                 }
-                if (pi) pi->Flags |= AUTOKNOB;               /* the program's knob image is m68k data */
+                if (pi) pi->Flags |= AUTOKNOB;               /* until gadget_prop_sync() has the program's image */
                 g->SpecialInfo = pi;
                 g->GadgetRender = knob;
                 g->Flags &= ~GFLG_GADGIMAGE;
@@ -8712,6 +8814,9 @@ static struct Gadget *gadgets_from_m68k(struct M68KEmuContext *ctx, ULONG mg, LO
             ctx->gadmap[ctx->num_gadmap].msi_buffer = NULL;
             ctx->gadmap[ctx->num_gadmap].msi_undo = NULL;
             ctx->gadmap[ctx->num_gadmap].text = NULL;
+            ctx->gadmap[ctx->num_gadmap].knob = 0;
+            ctx->gadmap[ctx->num_gadmap].old_knob = NULL;
+            gadget_prop_sync(ctx, ctx->num_gadmap, FALSE, TRUE);
             ctx->num_gadmap++;
             if (ctx->trace_calls)
                 bug("[m68kemu] Gadget %08lx id %u type %04x act %04x flags %04x at %d,%d %dx%d render %p text %p\n",
@@ -9147,10 +9252,9 @@ static struct Requester *requester_show_again(struct M68KEmuContext *ctx, ULONG 
             continue;
         if ((g->GadgetType & GTYP_GTYPEMASK) == GTYP_PROPGADGET)
         {
-            struct PropInfo *pi = g->SpecialInfo;
-            pi->Flags = m68k_read16(ctx, ms + 0) | AUTOKNOB;
-            pi->HorizPot = m68k_read16(ctx, ms + 2);  pi->VertPot = m68k_read16(ctx, ms + 4);
-            pi->HorizBody = m68k_read16(ctx, ms + 6); pi->VertBody = m68k_read16(ctx, ms + 8);
+            ULONG i = gadget_index(ctx, g);
+            if (i < ctx->num_gadmap)
+                gadget_prop_sync(ctx, i, FALSE, TRUE);
         }
         else if ((g->GadgetType & GTYP_GTYPEMASK) == GTYP_STRGADGET)
         {
@@ -9379,7 +9483,33 @@ static void gadgets_flags_sync(struct M68KEmuContext *ctx)
 {
     for (ULONG i = 0; i < ctx->num_gadmap; i++)
         if (!requester_gadget_ended(ctx, (struct Gadget *)ctx->gadmap[i].native))
+        {
             gadget_flags_sync(ctx, i);
+            gadget_prop_sync(ctx, i, FALSE, FALSE);
+        }
+}
+
+/* A program that draws its sliders itself makes no call that names them:
+   Intuition has to know their state before it gets the user's next click. */
+static void gadgets_props_in(struct M68KEmuContext *ctx)
+{
+    for (ULONG i = 0; i < ctx->num_gadmap; i++)
+        if (!requester_gadget_ended(ctx, (struct Gadget *)ctx->gadmap[i].native))
+            gadget_prop_sync(ctx, i, FALSE, FALSE);
+}
+
+/* The flags for a native ModifyProp(): AUTOKNOB unless the program's own
+   knob was copied. Its PropInfo gets the flags it passed. */
+static ULONG prop_flags_in(struct M68KEmuContext *ctx, struct Gadget *g, ULONG flags)
+{
+    ULONG i = gadget_index(ctx, g), mp;
+
+    if (i >= ctx->num_gadmap || ctx->gadmap[i].gt || (g->GadgetType & GTYP_GTYPEMASK) != GTYP_PROPGADGET ||
+        !g->SpecialInfo || !(mp = m68k_read32(ctx, ctx->gadmap[i].m68k + M68K_GAD_SPECIAL)) || !m68k_in_mem(ctx, mp, 10))
+        return flags | AUTOKNOB;
+    m68k_write16(ctx, mp, (UWORD)flags);
+    gadget_prop_sync(ctx, i, FALSE, FALSE);
+    return flags | (((struct PropInfo *)g->SpecialInfo)->Flags & AUTOKNOB);
 }
 
 /* Copy the state intuition changes (selected flag, prop pots) back */
@@ -9389,20 +9519,10 @@ static void gadgets_sync_back(struct M68KEmuContext *ctx)
     for (i = 0; i < ctx->num_gadmap; i++)
     {
         struct Gadget *g = (struct Gadget *)ctx->gadmap[i].native;
-        ULONG mg = ctx->gadmap[i].m68k;
         if (requester_gadget_ended(ctx, g))
             continue;
         gadget_flags_sync(ctx, i);
-        if ((g->GadgetType & GTYP_GTYPEMASK) == GTYP_PROPGADGET && g->SpecialInfo)
-        {
-            ULONG mp = m68k_read32(ctx, mg + M68K_GAD_SPECIAL);
-            struct PropInfo *pi = (struct PropInfo *)g->SpecialInfo;
-            if (mp)
-            {
-                m68k_write16(ctx, mp + 2, pi->HorizPot);  m68k_write16(ctx, mp + 4, pi->VertPot);
-                m68k_write16(ctx, mp + 6, pi->HorizBody); m68k_write16(ctx, mp + 8, pi->VertBody);
-            }
-        }
+        gadget_prop_sync(ctx, i, TRUE, FALSE);
     }
     requesters_drop_ended(ctx);
 }
@@ -9637,7 +9757,7 @@ static IPTR thunk_intuition_ModifyProp_t(struct M68KEmuContext *ctx, void *cpu)
     struct Gadget *g = gadget_native(ctx, THUNK_A(0));
     struct Window *w = (struct Window *)shadow_lookup(ctx, THUNK_A(1));
     if (!g) return 0;
-    ModifyProp(g, w, requester_of_call(ctx, THUNK_A(2)), THUNK_D(0) | AUTOKNOB, THUNK_D(1), THUNK_D(2), THUNK_D(3), THUNK_D(4));
+    ModifyProp(g, w, requester_of_call(ctx, THUNK_A(2)), prop_flags_in(ctx, g, THUNK_D(0)), THUNK_D(1), THUNK_D(2), THUNK_D(3), THUNK_D(4));
     gadgets_sync_back(ctx);
     return 0;
 }
@@ -9648,7 +9768,7 @@ static IPTR thunk_intuition_NewModifyProp_t(struct M68KEmuContext *ctx, void *cp
     struct Gadget *g = gadget_native(ctx, THUNK_A(0));
     struct Window *w = (struct Window *)shadow_lookup(ctx, THUNK_A(1));
     if (!g) return 0;
-    NewModifyProp(g, w, requester_of_call(ctx, THUNK_A(2)), THUNK_D(0) | AUTOKNOB, THUNK_D(1), THUNK_D(2), THUNK_D(3), THUNK_D(4),
+    NewModifyProp(g, w, requester_of_call(ctx, THUNK_A(2)), prop_flags_in(ctx, g, THUNK_D(0)), THUNK_D(1), THUNK_D(2), THUNK_D(3), THUNK_D(4),
                   gadget_units(ctx, g, (WORD)THUNK_D(5), TRUE));
     gadgets_sync_back(ctx);
     return 0;
@@ -10701,6 +10821,8 @@ static ULONG gt_mirror(struct M68KEmuContext *ctx, struct Gadget *g, ULONG mprev
     ctx->gadmap[idx].msi = 0;
     ctx->gadmap[idx].msi_maxc = 0;
     ctx->gadmap[idx].text = NULL;
+    ctx->gadmap[idx].knob = 0;
+    ctx->gadmap[idx].old_knob = NULL;
     if ((kind == STRING_KIND || kind == INTEGER_KIND) && g->SpecialInfo)
     {
         struct StringInfo *si = (struct StringInfo *)g->SpecialInfo;

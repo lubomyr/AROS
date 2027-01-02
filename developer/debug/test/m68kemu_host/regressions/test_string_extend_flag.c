@@ -34,8 +34,13 @@ struct M68KEmuContext
         ULONG msi;
         UWORD msi_maxc;
         void *msi_buffer, *msi_undo, *text;
+        ULONG knob; struct Image *old_knob;
     } gadmap[M68KEMU_MAX_GADGETS];
 };
+
+enum { FALSE, TRUE };
+/* sliders: see test_prop_knob.c */
+#define gadget_prop_sync(...) ((void)0)
 
 static void *AllocMem(ULONG size, ULONG flags)
 {

@@ -307,7 +307,7 @@ struct M68KEmuContext
     /* m68k Gadget <-> native copy (AddGList & co translate the list) */
     #define M68KEMU_MAX_GADGETS 256
     /* first and children describe the native prefix of a GadTools mirror. */
-    struct { ULONG m68k; APTR native; struct Gadget *first; UWORD children, gt, flags; ULONG msi; UWORD msi_maxc; STRPTR msi_buffer, msi_undo; APTR text; } gadmap[M68KEMU_MAX_GADGETS];  /* gt: GadTools kind + 1, GadTools owns the native one; flags: the state both had last; text: the GadgetText made here for a GadTools one */
+    struct { ULONG m68k; APTR native; struct Gadget *first; UWORD children, gt, flags; ULONG msi; UWORD msi_maxc; STRPTR msi_buffer, msi_undo; APTR text; UWORD prop[4]; ULONG knob, knob_data, knob_next; struct Image *old_knob; } gadmap[M68KEMU_MAX_GADGETS];  /* gt: GadTools kind + 1, GadTools owns the native one; flags: the state both had last; text: the GadgetText made here for a GadTools one; prop: pots and bodies both had last; knob: the program's own knob Image */
     ULONG   num_gadmap;
     struct GTLabels *gt_labels; /* attached listview copies in gfx_owned */
     UWORD   num_requesters;     /* classic Requester twins in the shadow map */

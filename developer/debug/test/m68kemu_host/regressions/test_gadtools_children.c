@@ -60,9 +60,11 @@ static struct Requester *requester_of_call(const struct M68KEmuContext *c, ULONG
 #define FreeMem(p, size) free(p)
 #define bug(...) abort()
 #define m68k_low_write_trap(...) abort()
+#define CUSTOMIMAGEDEPTH (-1)
+#define KNOBHIT 0x0100
 #define image_from_m68k(...) (abort(), NULL)
 #define border_from_m68k(...) (abort(), NULL)
-#define image_free(...) abort()
+#define image_free(im) free(im)     /* a slider's knob */
 #define border_free(...) abort()
 #define translate_intuitext(...) abort()
 #define free_intuitext_chain(...) abort()
