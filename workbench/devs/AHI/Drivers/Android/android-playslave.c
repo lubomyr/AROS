@@ -96,24 +96,6 @@ SendPacket(APTR packet, ULONG size, struct timerequest *timereq, struct ExecBase
     return TRUE;
 }
 
-/*
- * Make 100% volume here equal to 100% volume of other applications. This compensates
- * for (volume >> 1) in _AHI_SetVol(). Loud channels can add up to more than that.
- */
-static void
-Amplify(WORD *samples, ULONG count)
-{
-    while(count--) {
-        LONG s = *samples * 2;
-
-        if(s > 32767)
-            s = 32767;
-        else if(s < -32768)
-            s = -32768;
-        *samples++ = s;
-    }
-}
-
 static BOOL
 SendSilence(struct AndroidAudioPacket *packet, ULONG us, struct timerequest *timereq, struct ExecBase *SysBase)
 {
@@ -256,8 +238,6 @@ Slave(struct ExecBase *SysBase)
             }
 
             CallHookPkt(AudioCtrl->ahiac_MixerFunc, AudioCtrl, packet + 1);
-
-            Amplify((WORD *)(packet + 1), AudioCtrl->ahiac_BuffSamples * 2);
 
             ok = SendPacket(packet, sizeof(*packet) + packet->length, timereq, SysBase);
         }
