@@ -993,6 +993,8 @@ struct M68KPaulaChan
     BOOL changed;                /* the registers changed after the last write */
     BOOL watched;                /* the program polls INTREQ for the buffers */
     BYTE error;                  /* why the channel stopped by itself */
+    UWORD start;                 /* the DMACON write that started it */
+    ULONG turns;                 /* buffers it has finished since then */
     WORD key;
     struct IORequest *holder;    /* the guest's request that allocated it */
     struct IOAudio *one, *rep, *ctl;
@@ -1014,6 +1016,7 @@ struct M68KPaula
     struct Device *device;
     struct IOAudio *owned;       /* private open for register-only playback */
     ULONG mask;                  /* channels whose key is still trusted */
+    UWORD starts;                /* DMACON writes that started a channel */
     struct M68KPaulaChan ch[4];
 };
 
@@ -1544,31 +1547,71 @@ static void paula_update_dma(struct M68KEmuContext *ctx)
             continue;
         c->error = 0;
         c->changed = c->watched = FALSE;
+        c->start = p->starts;
+        c->turns = 0;
         c->dma = paula_send(ctx, p, c);
         if (c->dma)
             started = TRUE;
     }
+    p->starts++;
     if (started)
         m68k_chipset_wake_waiters(ctx);
+}
+
+/* Channels that one DMACON write started with buffers of one length end
+   them at the same moment on Paula. Here each has a write of its own, and the
+   replies come one after the other. A program that waits for the request of
+   any channel and then clears them all would take the late ones for the end
+   of its next buffer, and skip that. So a channel it follows this way
+   waits for the others. */
+static BOOL paula_in_step(struct M68KEmuContext *ctx, const struct M68KPaula *p, int ch, UWORD ended)
+{
+    const struct M68KPaulaChan *c = &p->ch[ch];
+
+    if (!c->watched || (ctx->chipset.intena & (INTF_AUD0 << ch)))
+        return TRUE;
+    for (int i = 0; i < 4; i++)
+    {
+        const struct M68KPaulaChan *o = &p->ch[i];
+
+        if ((ended & (1U << i)) || !o->dma || !o->cur || !o->watched || (ctx->chipset.intena & (INTF_AUD0 << i)))
+            continue;
+        if (o->cur->ioa_Cycles && o->start == c->start && o->turns == c->turns &&
+            o->per == c->per && o->cur->ioa_Length == c->cur->ioa_Length &&
+            o->cur->ioa_Cycles == c->cur->ioa_Cycles)
+            return FALSE;
+    }
+    return TRUE;
 }
 
 static void paula_poll(struct M68KEmuContext *ctx, UWORD dispatchable)
 {
     struct M68KChipset *chip = &ctx->chipset;
     struct M68KPaula *p = chip->paula;
+    UWORD ended = 0, take;
 
     if (!p || !p->device || p->port->mp_SigTask)
         return;
+    /* one look at all of them: a reply may come at any moment */
+    for (int ch = 0; ch < 4; ch++)
+        if (p->ch[ch].dma && p->ch[ch].cur && CheckIO(&p->ch[ch].cur->ioa_Request))
+            ended |= 1U << ch;
+    take = ended;
+    for (int ch = 0; ch < 4; ch++)
+        if ((ended & (1U << ch)) && !p->ch[ch].cur->ioa_Request.io_Error && !paula_in_step(ctx, p, ch, ended))
+            take &= ~(1U << ch);
     for (int ch = 0; ch < 4; ch++)
     {
         struct M68KPaulaChan *c = &p->ch[ch];
         UWORD bit = INTF_AUD0 << ch;
 
-        if (!c->dma)
+        if (!c->dma || ((ended & ~take) & (1U << ch)))
             continue;
-        if (c->cur && CheckIO(&c->cur->ioa_Request))
+        if (take & (1U << ch))
         {
             struct IOAudio *done = c->cur;
+
+            c->turns++;
 
             paula_reclaim(ctx, p, done);
             if (done->ioa_Request.io_Error && !(c->finish && done->ioa_Request.io_Error == IOERR_ABORTED))

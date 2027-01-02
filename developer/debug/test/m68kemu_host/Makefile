@@ -1270,6 +1270,17 @@ test-maprawkey-sanitize:
 
 .PHONY: test-maprawkey test-maprawkey-sanitize
 
+# Paula channels started together: ordinary fixture in test, sanitizer optional.
+test: test-paula-in-step
+
+test-paula-in-step:
+	$(PYTHON) "$(TEST_DIR)/regressions/run_paula_in_step.py" --cc "$(CC)"
+
+test-paula-in-step-sanitize:
+	$(PYTHON) "$(TEST_DIR)/regressions/run_paula_in_step.py" --cc "$(CC)" --sanitize
+
+.PHONY: test-paula-in-step test-paula-in-step-sanitize
+
 # bsdsocket.library for 68k programs, TCP subset: ordinary fixture in test, sanitizer optional.
 
 # IPv4 bsdsocket.library for 68k programs: ordinary fixtures in test, sanitizers optional.
