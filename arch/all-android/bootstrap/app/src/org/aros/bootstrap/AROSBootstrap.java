@@ -117,6 +117,13 @@ public class AROSBootstrap extends Application
 		}
 	}
 
+	// Programs in Contrib keep settings in their own S directory.
+	// A new version of the application must not replace them.
+	static boolean IsSetting(String name)
+	{
+		return name.matches("Contrib/[^/]+/S/.+");
+	}
+
 	// Unpack AROS files from the application. Files added by the user are left alone.
 	private void Unpack(File root) throws IOException
 	{
@@ -139,6 +146,9 @@ public class AROSBootstrap extends Application
 					f.mkdirs();
 					continue;
 				}
+
+				if (IsSetting(e.getName()) && f.length() > 0)
+					continue;
 
 				f.getParentFile().mkdirs();
 				try (OutputStream out = new FileOutputStream(f))

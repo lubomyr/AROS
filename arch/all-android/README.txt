@@ -113,6 +113,8 @@ used. If ANDROID_HOME is set, configure finds the SDK and the newest NDK inside 
  --with-sdk and --with-ndk override the locations, --with-sdk-version and --with-ndk-version the API levels
 (35 and 29 by default). The result is AROSBootstrap.apk in the target directory. It contains the whole system,
 which is unpacked to application's private storage upon the first start; nothing has to be copied by hand.
+Programs from the contrib repository can be put into the Contrib directory of the system before packing. Files in
+their own S directories (Contrib/<program>/S) hold settings, so an update of the application doesn't replace them.
 By default it is signed with ~/.android/debug.keystore.
 
  Android's libraries use x18 register as a pointer to a shadow call stack, while in the AROS ABI it's an ordinary
