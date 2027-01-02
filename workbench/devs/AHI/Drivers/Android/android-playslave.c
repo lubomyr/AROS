@@ -96,6 +96,20 @@ SendPacket(APTR packet, ULONG size, struct timerequest *timereq, struct ExecBase
     return TRUE;
 }
 
+/* The HiFi mixer gives 32 bits (AHIST_S32S), Android takes 16. Converts in place. */
+static void
+ConvertSamples(APTR buffer, ULONG count)
+{
+    LONG *src = buffer;
+    WORD *dst = buffer;
+
+    while(count--) {
+        LONG s = *src++;
+
+        *dst++ = (s > 0x7FFF7FFF) ? 32767 : (s + 0x8000) >> 16;
+    }
+}
+
 static BOOL
 SendSilence(struct AndroidAudioPacket *packet, ULONG us, struct timerequest *timereq, struct ExecBase *SysBase)
 {
@@ -238,6 +252,9 @@ Slave(struct ExecBase *SysBase)
             }
 
             CallHookPkt(AudioCtrl->ahiac_MixerFunc, AudioCtrl, packet + 1);
+
+            if(AudioCtrl->ahiac_BuffType == AHIST_S32S)
+                ConvertSamples(packet + 1, AudioCtrl->ahiac_BuffSamples * 2);
 
             ok = SendPacket(packet, sizeof(*packet) + packet->length, timereq, SysBase);
         }

@@ -93,7 +93,7 @@ _AHIsub_AllocAudio(struct TagItem         *taglist,
     AudioCtrl->ahiac_MixFreq =
         frequencies[ FrequencyIndex(AudioCtrl->ahiac_MixFreq) ];
 
-    return (AHISF_KNOWSTEREO | AHISF_MIXING | AHISF_TIMING);
+    return (AHISF_KNOWHIFI | AHISF_KNOWSTEREO | AHISF_MIXING | AHISF_TIMING);
 }
 
 
